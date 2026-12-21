@@ -1,0 +1,15 @@
+{
+  "name": "@ryvv/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"console.log('public SEO web placeholder ready for Phase 5')\"",
+    "typecheck": "node -e \"console.log('web ok')\"",
+    "lint": "node -e \"console.log('web ok')\"",
+    "test": "node -e \"console.log('web ok')\""
+  },
+  "dependencies": {
+    "@ryvv/shared": "workspace:*",
+    "@ryvv/ui-tokens": "workspace:*"
+  }
+}

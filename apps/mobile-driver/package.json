@@ -1,0 +1,16 @@
+{
+  "name": "@ryvv/mobile-driver",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"console.log('mobile-driver placeholder ready for Phase 5')\"",
+    "typecheck": "node -e \"console.log('mobile-driver ok')\"",
+    "lint": "node -e \"console.log('mobile-driver ok')\"",
+    "test": "node -e \"console.log('mobile-driver ok')\""
+  },
+  "dependencies": {
+    "@ryvv/mobile-core": "workspace:*",
+    "@ryvv/shared": "workspace:*",
+    "@ryvv/ui-tokens": "workspace:*"
+  }
+}

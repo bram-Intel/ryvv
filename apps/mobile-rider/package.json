@@ -1,0 +1,16 @@
+{
+  "name": "@ryvv/mobile-rider",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "node -e \"console.log('mobile-rider placeholder ready for Phase 5')\"",
+    "typecheck": "node -e \"console.log('mobile-rider ok')\"",
+    "lint": "node -e \"console.log('mobile-rider ok')\"",
+    "test": "node -e \"console.log('mobile-rider ok')\""
+  },
+  "dependencies": {
+    "@ryvv/mobile-core": "workspace:*",
+    "@ryvv/shared": "workspace:*",
+    "@ryvv/ui-tokens": "workspace:*"
+  }
+}
