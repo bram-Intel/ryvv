@@ -6,6 +6,10 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" }
 }));
 
+vi.mock("expo-constants", () => ({
+  default: { expoConfig: { hostUri: "10.173.28.82:8081" } }
+}));
+
 describe("@ryvv/mobile-core", () => {
   it("generates RFC 4122 UUID v4 idempotency keys", () => {
     const k1 = createIdempotencyKey();

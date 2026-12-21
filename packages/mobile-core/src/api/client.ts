@@ -1,4 +1,5 @@
 import { Platform } from "react-native";
+import Constants from "expo-constants";
 import type {
   CreateTripRequestInput,
   DriverLocationPing,
@@ -212,6 +213,22 @@ export function resolveDefaultApiUrl(): string {
   if (envUrl && envUrl.trim().length > 0) {
     return envUrl.replace(/\/+$/, "");
   }
+
+  // On physical iOS/Android devices running via Expo Go / Dev Client over LAN,
+  // derive the dev PC's LAN IP directly from Metro's hostUri (e.g. "10.173.28.82:8081").
+  if (Platform.OS !== "web") {
+    const hostUri =
+      Constants.expoConfig?.hostUri ??
+      (Constants as unknown as { manifest2?: { extra?: { expoGo?: { debuggerHost?: string } } } })
+        .manifest2?.extra?.expoGo?.debuggerHost;
+    if (hostUri) {
+      const host = hostUri.split(":")[0]?.trim();
+      if (host && host !== "localhost" && host !== "127.0.0.1") {
+        return `http://${host}:4000`;
+      }
+    }
+  }
+
   if (Platform.OS === "android") {
     return "http://10.0.2.2:4000";
   }
