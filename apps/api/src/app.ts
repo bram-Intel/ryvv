@@ -5,6 +5,9 @@ import { createDbConnection, sql, type DbConnection } from "@ryvv/db";
 import { PRICING_MODES, SERVICE_TYPES } from "@ryvv/shared";
 import { loadEnv, type AppEnv } from "./config/env.js";
 import { createRedisService, type RedisService } from "./lib/redis.js";
+import { registerDriverRoutes } from "./modules/drivers/driver-routes.js";
+import { R2StorageService } from "./modules/drivers/storage-service.js";
+import { GeoMatchingService } from "./modules/geo/geo-service.js";
 import { createAuthGuards } from "./modules/identity/auth-guard.js";
 import { registerAuthRoutes } from "./modules/identity/auth-routes.js";
 import { JwtService } from "./modules/identity/jwt.js";
@@ -43,6 +46,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const jwtService = new JwtService(env);
     const otpDispatcher = new MultiChannelOtpDispatcher(env);
     const guards = createAuthGuards(jwtService);
+    const geoService = new GeoMatchingService(redis.client);
+    const storageService = new R2StorageService(env);
 
     registerAuthRoutes(app, {
       db: dbConn.db,
@@ -55,6 +60,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
     registerZoneRoutes(app, {
       db: dbConn.db,
+      guards
+    });
+
+    registerDriverRoutes(app, {
+      db: dbConn.db,
+      geoService,
+      storageService,
       guards
     });
 
@@ -95,7 +107,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get("/v1/meta", async () => ({
     name: "RYVV Mobility API",
-    version: "0.2.0",
+    version: "0.3.0",
     supportedServices: SERVICE_TYPES,
     supportedPricingModes: PRICING_MODES
   }));

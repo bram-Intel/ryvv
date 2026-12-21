@@ -30,6 +30,10 @@ const envSchema = z.object({
   TERMII_SENDER_ID: z.string().default("RYVV"),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default("RYVV <no-reply@ryvv.app>"),
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_BUCKET_NAME: z.string().default("ryvv-kyc-media"),
   CORS_ORIGIN: z.string().default("*")
 });
 
