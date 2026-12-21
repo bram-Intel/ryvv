@@ -274,20 +274,23 @@ export default function HomePage() {
                 <StoreBadges className="mt-7" />
               </div>
 
-              {/* Floating 3D Fleet Composition */}
+              {/* Floating 3D Fleet Composition — Clean separation, zero overlap */}
               <div className="relative flex items-center justify-center lg:col-span-5">
-                <div className="relative flex items-end justify-center gap-2">
-                  <div className="animate-ryvv-float w-48 sm:w-56">
+                <div className="grid grid-cols-2 items-end gap-5 sm:gap-6">
+                  <div className="animate-ryvv-float flex flex-col items-center">
                     <Image
                       src="/fleet/go.webp"
                       alt="RYVV Go 3D Vehicle"
                       width={360}
                       height={259}
-                      className="h-auto w-full drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)]"
+                      className="h-auto w-44 sm:w-52 drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)]"
                     />
+                    <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                      RYVV Go
+                    </span>
                   </div>
                   <div
-                    className="animate-ryvv-float -ml-14 mb-8 w-40 sm:w-44"
+                    className="animate-ryvv-float flex flex-col items-center"
                     style={{ animationDelay: "1.2s" }}
                   >
                     <Image
@@ -295,8 +298,11 @@ export default function HomePage() {
                       alt="RYVV Executive 3D Vehicle"
                       width={360}
                       height={245}
-                      className="h-auto w-full drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)]"
+                      className="h-auto w-44 sm:w-52 drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)]"
                     />
+                    <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
+                      RYVV Executive
+                    </span>
                   </div>
                 </div>
               </div>

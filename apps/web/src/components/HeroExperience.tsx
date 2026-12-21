@@ -4,9 +4,8 @@ import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowRight,
+  ArrowUpDown,
   Clock,
-  Crosshair,
-  MapPin,
   Minus,
   Plus,
   ShieldCheck,
@@ -19,12 +18,7 @@ import {
   validateBidProposal,
   type ZonePricingRule
 } from "@ryvv/shared";
-
-interface PresetLandmark {
-  label: string;
-  lat: number;
-  lng: number;
-}
+import { LocationPicker, type LandmarkOption } from "./LocationPicker";
 
 interface CityPreset {
   slug: "lagos" | "abuja";
@@ -32,13 +26,13 @@ interface CityPreset {
   shortName: string;
   avgSpeedMps: number;
   rule: ZonePricingRule;
-  landmarks: PresetLandmark[];
+  landmarks: LandmarkOption[];
 }
 
 const CITY_PRESETS: Record<"lagos" | "abuja", CityPreset> = {
   lagos: {
     slug: "lagos",
-    label: "Lagos, NG",
+    label: "Lagos",
     shortName: "Lagos",
     avgSpeedMps: 6.67,
     rule: {
@@ -51,16 +45,16 @@ const CITY_PRESETS: Record<"lagos" | "abuja", CityPreset> = {
       minBidRatioBps: 7_500
     },
     landmarks: [
-      { label: "Lekki Phase 1 Gate", lat: 6.4474, lng: 3.4723 },
-      { label: "Victoria Island (Adeola Odeku)", lat: 6.4281, lng: 3.4219 },
-      { label: "MMIA Airport, Ikeja", lat: 6.5774, lng: 3.3212 },
-      { label: "Ikeja City Mall", lat: 6.6143, lng: 3.3581 },
-      { label: "Yaba College of Tech", lat: 6.5173, lng: 3.3746 }
+      { label: "Lekki Phase 1 Gate", area: "Admiralty Way · Island", lat: 6.4474, lng: 3.4723 },
+      { label: "Victoria Island (Adeola Odeku)", area: "Business District · Island", lat: 6.4281, lng: 3.4219 },
+      { label: "MMIA Airport, Ikeja", area: "International Terminal · Mainland", lat: 6.5774, lng: 3.3212 },
+      { label: "Ikeja City Mall", area: "Alausa · Mainland", lat: 6.6143, lng: 3.3581 },
+      { label: "Yaba College of Tech", area: "Herbert Macaulay · Mainland", lat: 6.5173, lng: 3.3746 }
     ]
   },
   abuja: {
     slug: "abuja",
-    label: "Abuja, NG",
+    label: "Abuja",
     shortName: "Abuja",
     avgSpeedMps: 10.55,
     rule: {
@@ -73,11 +67,11 @@ const CITY_PRESETS: Record<"lagos" | "abuja", CityPreset> = {
       minBidRatioBps: 7_500
     },
     landmarks: [
-      { label: "Wuse II (Adetokunbo Ademola)", lat: 9.0765, lng: 7.4796 },
-      { label: "Jabi Lake Mall", lat: 9.0764, lng: 7.4254 },
-      { label: "Nnamdi Azikiwe Airport", lat: 9.0068, lng: 7.2632 },
-      { label: "Maitama District", lat: 9.0882, lng: 7.4934 },
-      { label: "Garki Area 11", lat: 9.0355, lng: 7.5036 }
+      { label: "Wuse II (Adetokunbo Ademola)", area: "Central Business · FCT", lat: 9.0765, lng: 7.4796 },
+      { label: "Jabi Lake Mall", area: "Bala Sokoto Way · Jabi", lat: 9.0764, lng: 7.4254 },
+      { label: "Nnamdi Azikiwe Airport", area: "Airport Road · FCT", lat: 9.0068, lng: 7.2632 },
+      { label: "Maitama District", area: "Aguiyi Ironsi · Maitama", lat: 9.0882, lng: 7.4934 },
+      { label: "Garki Area 11", area: "Ahmadu Bello Way · Garki", lat: 9.0355, lng: 7.5036 }
     ]
   }
 };
@@ -96,21 +90,21 @@ const TIER_VISUALS: Record<
 > = {
   ECONOMY: {
     img: "/fleet/go.webp",
-    desc: "Everyday city rides",
+    desc: "Everyday rides",
     etaMin: 2,
     tag: "FAIR BID",
     seats: 4
   },
   COMFORT: {
     img: "/fleet/comfort.webp",
-    desc: "Newer AC sedans",
+    desc: "AC sedans",
     etaMin: 4,
     tag: "FASTEST",
     seats: 4
   },
   EXECUTIVE: {
     img: "/fleet/executive.webp",
-    desc: "Executive & airport",
+    desc: "Luxury & airport",
     etaMin: 5,
     tag: "EXECUTIVE",
     seats: 4
@@ -131,7 +125,6 @@ export function HeroExperience() {
     distanceMeters: number;
     durationSeconds: number;
   } | null>(null);
-  const [connectedLive, setConnectedLive] = useState(false);
 
   const preset = CITY_PRESETS[city];
   const pickup = preset.landmarks[pickupIdx] ?? preset.landmarks[0]!;
@@ -194,12 +187,10 @@ export function HeroExperience() {
               [...data.estimates].sort((a, b) => a.recommendedFareKobo - b.recommendedFareKobo)
             );
             setLiveRoute(data.route);
-            setConnectedLive(true);
           }
         }
       )
       .catch(() => {
-        setConnectedLive(false);
         setLiveEstimates(null);
       });
 
@@ -211,8 +202,7 @@ export function HeroExperience() {
     const list = [...baseEstimates];
     if (phoneFilter === "faster") {
       return list.sort(
-        (a, b) =>
-          (TIER_VISUALS[a.code]?.etaMin ?? 5) - (TIER_VISUALS[b.code]?.etaMin ?? 5)
+        (a, b) => (TIER_VISUALS[a.code]?.etaMin ?? 5) - (TIER_VISUALS[b.code]?.etaMin ?? 5)
       );
     }
     if (phoneFilter === "cheaper") {
@@ -232,8 +222,8 @@ export function HeroExperience() {
     activeTier.recommendedFareKobo + bidDeltaKobo
   );
 
-  const toggleCity = () => {
-    const next = city === "lagos" ? "abuja" : "lagos";
+  const handleCitySelect = (next: "lagos" | "abuja") => {
+    if (next === city) return;
     setCity(next);
     setPickupIdx(0);
     setDropoffIdx(1);
@@ -241,56 +231,83 @@ export function HeroExperience() {
     setBidDeltaKobo(0);
   };
 
+  const swapLocations = () => {
+    setPickupIdx(dropoffIdx);
+    setDropoffIdx(pickupIdx);
+  };
+
   return (
-    <section className="ryvv-hero-atmosphere relative overflow-hidden border-b border-line-subtle lg:min-h-[calc(100svh-4rem)]">
-      <div className="mx-auto grid max-w-6xl items-end gap-10 px-4 pt-8 sm:px-6 lg:grid-cols-12 lg:items-center lg:gap-12 lg:pt-6">
-        {/* LEFT COLUMN — Uber-inspired Purity & Connected Route Selector */}
-        <div className="pb-6 lg:col-span-6 lg:pb-10">
-          {/* City Anchor Bar (Uber style) */}
-          <div className="flex flex-wrap items-center gap-3 text-sm font-medium">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-ink-primary">
-              <span className="relative flex h-2.5 w-2.5">
-                <span className="animate-ryvv-radar absolute inline-flex h-full w-full rounded-full bg-brand-sky" />
-                <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand-primary" />
-              </span>
-              {preset.label}
-            </span>
-            <button
-              type="button"
-              onClick={toggleCity}
-              className="text-xs font-semibold text-ink-accent underline decoration-brand-primary/40 underline-offset-4 transition-colors hover:decoration-brand-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+    <section className="ryvv-hero-atmosphere relative flex overflow-hidden border-b border-line-subtle lg:min-h-[calc(100svh-4rem)]">
+      <div className="mx-auto grid w-full max-w-6xl items-center gap-10 px-4 pt-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:pt-8">
+        {/* LEFT COLUMN — Signature RYVV Velocity Planner (Centered Vertically) */}
+        <div className="flex flex-col justify-center pb-8 lg:col-span-6 lg:pb-12">
+          {/* RYVV Dual-City Selector */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div
+              role="tablist"
+              aria-label="Select operating city"
+              className="inline-flex items-center rounded-full border border-line-brand bg-elevated p-1 shadow-sm"
             >
-              Switch to {city === "lagos" ? "Abuja" : "Lagos"}
-            </button>
-            {connectedLive && (
-              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                Live Engine
-              </span>
-            )}
+              {(["lagos", "abuja"] as const).map((slug) => {
+                const isActive = city === slug;
+                return (
+                  <button
+                    key={slug}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    onClick={() => handleCitySelect(slug)}
+                    className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                      isActive
+                        ? "bg-brand-primary text-white shadow-sm"
+                        : "text-ink-secondary hover:text-ink-primary"
+                    }`}
+                  >
+                    {isActive && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
+                    )}
+                    {CITY_PRESETS[slug].label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <span className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-tint px-3 text-xs font-semibold text-ink-accent">
+              <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+              ~{Math.max(1, Math.round(route.durationSeconds / 60))} mins ·{" "}
+              {(route.distanceMeters / 1000).toFixed(1)} km
+            </span>
           </div>
 
-          {/* Monumental Display Headline with Custom Animated Blue Velocity Sweep */}
-          <h1 className="mt-4 font-display text-4xl font-extrabold tracking-tight text-ink-primary sm:text-5xl lg:text-[54px] lg:leading-[1.04]">
-            Go anywhere{" "}
+          {/* RYVV Original Monumental Headline */}
+          <h1 className="mt-5 font-display text-4xl font-extrabold tracking-tight text-ink-primary sm:text-5xl lg:text-[52px] lg:leading-[1.05]">
+            Your city, at your{" "}
             <span className="relative inline-block">
               <span className="bg-gradient-to-r from-[#0B4FD9] to-[#18A0FB] bg-clip-text text-transparent">
-                faster.
+                velocity.
               </span>
               <svg
-                viewBox="0 0 210 14"
+                viewBox="0 0 220 14"
                 fill="none"
                 className="pointer-events-none absolute -bottom-1.5 left-0 w-full"
                 aria-hidden="true"
               >
                 <path
-                  d="M3 10 C55 2, 145 2, 207 9"
+                  d="M3 10 C55 2, 155 2, 217 9"
                   stroke="url(#ryvvSweep)"
                   strokeWidth="4.5"
                   strokeLinecap="round"
                   className="animate-ryvv-underline"
                 />
                 <defs>
-                  <linearGradient id="ryvvSweep" x1="0" y1="0" x2="210" y2="0" gradientUnits="userSpaceOnUse">
+                  <linearGradient
+                    id="ryvvSweep"
+                    x1="0"
+                    y1="0"
+                    x2="220"
+                    y2="0"
+                    gradientUnits="userSpaceOnUse"
+                  >
                     <stop stopColor="#0B4FD9" />
                     <stop offset="1" stopColor="#18A0FB" />
                   </linearGradient>
@@ -300,99 +317,59 @@ export function HeroExperience() {
           </h1>
 
           <p className="mt-4 max-w-lg text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Name your fair fare or ride upfront across Lagos and Abuja — with state-vetted drivers,
-            4-digit pickup PINs, and instant-refund wallets.
+            Set your fair fare or ride upfront across {preset.shortName} — backed by state-vetted
+            drivers, 4-digit pickup PINs, and instant-refund wallets.
           </p>
 
-          {/* Timing & Mode Pill */}
-          <div className="mt-5 flex flex-wrap items-center gap-2">
-            <span className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-line-subtle bg-surface px-3.5 text-xs font-semibold text-ink-primary">
-              <Clock className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
-              Pickup now · ~{Math.max(1, Math.round(route.durationSeconds / 60))} mins (
-              {(route.distanceMeters / 1000).toFixed(1)} km)
-            </span>
-            <span className="inline-flex min-h-[36px] items-center rounded-full bg-tint px-3 text-xs font-semibold text-ink-accent">
-              {activeTier.pricingMode === "BIDDING" ? "Fair Bidding Active" : "Upfront Fixed Fare"}
-            </span>
-          </div>
-
-          {/* Uber-Style Connected Pickup -> Dropoff Route Stack */}
-          <div className="relative mt-4 max-w-md space-y-2.5">
-            {/* Vertical Connecting Route Line */}
+          {/* Bespoke RYVV Unified Route Card with Custom LocationPicker Popovers & Swap Button */}
+          <div className="relative mt-6 max-w-md rounded-card border border-line-strong bg-elevated p-2 shadow-xl shadow-brand-primary/5">
+            {/* Subtle Electric-Blue Vertical Route Rail inside the RYVV Card */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute bottom-[26px] left-[21px] top-[26px] z-10 w-[2px] bg-gradient-to-b from-brand-primary via-brand-sky to-ink-primary dark:to-white"
+              className="pointer-events-none absolute bottom-[34px] left-[28px] top-[34px] z-10 w-[2px] bg-gradient-to-b from-[#0B4FD9] to-[#18A0FB]"
             />
 
-            {/* Pickup Input */}
-            <div className="relative flex items-center rounded-input border border-line-subtle bg-surface px-3.5 transition-colors focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/20">
-              <span
-                aria-hidden="true"
-                className="z-20 mr-3 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-[3px] border-brand-primary bg-canvas"
-              />
-              <label className="sr-only" htmlFor="hero-pickup">
-                Pickup location
-              </label>
-              <select
-                id="hero-pickup"
-                value={pickupIdx}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  setPickupIdx(next);
-                  if (next === dropoffIdx) {
-                    setDropoffIdx((next + 1) % preset.landmarks.length);
-                  }
-                }}
-                className="min-h-[48px] w-full appearance-none bg-transparent pr-8 text-sm font-medium text-ink-primary focus:outline-none"
+            <LocationPicker
+              id="ryvv-pickup-picker"
+              tag="PICKUP"
+              valueIndex={pickupIdx}
+              options={preset.landmarks}
+              onChange={(next) => {
+                setPickupIdx(next);
+                if (next === dropoffIdx) {
+                  setDropoffIdx((next + 1) % preset.landmarks.length);
+                }
+              }}
+            />
+
+            <div className="relative my-0.5 flex items-center pl-10 pr-2">
+              <div className="h-px flex-1 bg-line-subtle" />
+              <button
+                type="button"
+                onClick={swapLocations}
+                aria-label="Swap pickup and destination"
+                className="ml-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-line-subtle bg-surface text-ink-secondary transition-all hover:border-brand-primary hover:text-ink-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
               >
-                {preset.landmarks.map((lm, idx) => (
-                  <option key={lm.label} value={idx} className="bg-elevated text-ink-primary">
-                    {lm.label}
-                  </option>
-                ))}
-              </select>
-              <Crosshair
-                className="pointer-events-none absolute right-3.5 h-4 w-4 text-ink-muted"
-                aria-hidden="true"
-              />
+                <ArrowUpDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </div>
 
-            {/* Dropoff Input */}
-            <div className="relative flex items-center rounded-input border border-line-subtle bg-surface px-3.5 transition-colors focus-within:border-brand-primary focus-within:ring-2 focus-within:ring-brand-primary/20">
-              <span
-                aria-hidden="true"
-                className="z-20 mr-3 h-3 w-3 shrink-0 rounded-[3px] bg-ink-primary dark:bg-white"
-              />
-              <label className="sr-only" htmlFor="hero-dropoff">
-                Dropoff location
-              </label>
-              <select
-                id="hero-dropoff"
-                value={dropoffIdx}
-                onChange={(e) => {
-                  const next = Number(e.target.value);
-                  setDropoffIdx(next);
-                  if (next === pickupIdx) {
-                    setPickupIdx((next + 1) % preset.landmarks.length);
-                  }
-                }}
-                className="min-h-[48px] w-full appearance-none bg-transparent pr-8 text-sm font-medium text-ink-primary focus:outline-none"
-              >
-                {preset.landmarks.map((lm, idx) => (
-                  <option key={lm.label} value={idx} className="bg-elevated text-ink-primary">
-                    {lm.label}
-                  </option>
-                ))}
-              </select>
-              <MapPin
-                className="pointer-events-none absolute right-3.5 h-4 w-4 text-brand-sky"
-                aria-hidden="true"
-              />
-            </div>
+            <LocationPicker
+              id="ryvv-dropoff-picker"
+              tag="DROPOFF"
+              valueIndex={dropoffIdx}
+              options={preset.landmarks}
+              onChange={(next) => {
+                setDropoffIdx(next);
+                if (next === pickupIdx) {
+                  setPickupIdx((next + 1) % preset.landmarks.length);
+                }
+              }}
+            />
           </div>
 
           {/* Primary Actions */}
-          <div className="mt-5 flex flex-wrap items-center gap-4">
+          <div className="mt-6 flex flex-wrap items-center gap-4">
             <a
               href="#download"
               className="ryvv-cta-gradient inline-flex min-h-[48px] items-center gap-2 rounded-full px-7 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
@@ -410,11 +387,10 @@ export function HeroExperience() {
           </div>
         </div>
 
-        {/* RIGHT COLUMN — Bolt-Inspired Interactive Mobile Device Peek */}
-        <div className="animate-ryvv-peek flex justify-center lg:col-span-6 lg:justify-end lg:self-end">
-          <div className="relative w-full max-w-[395px] rounded-t-[44px] border-x-[7px] border-t-[7px] border-[#0B4FD9]/80 bg-[#071022] px-2.5 pt-2.5 shadow-[0_-18px_60px_-15px_rgba(11,79,217,0.35)]">
-            {/* Inner Phone Screen */}
-            <div className="overflow-hidden rounded-t-[34px] bg-elevated pb-5">
+        {/* RIGHT COLUMN — Interactive Mobile Device Peek Seated Flush on Hero Bottom */}
+        <div className="animate-ryvv-peek flex justify-center self-end lg:col-span-6 lg:justify-end">
+          <div className="relative w-full max-w-[405px] rounded-t-[44px] border-x-[7px] border-t-[7px] border-[#0B4FD9]/85 bg-[#071022] px-2.5 pt-2.5 shadow-[0_-18px_60px_-15px_rgba(11,79,217,0.35)]">
+            <div className="overflow-hidden rounded-t-[34px] bg-elevated pb-6">
               {/* iOS Status Bar + Dynamic Island */}
               <div className="flex items-center justify-between bg-surface/80 px-6 pb-2 pt-3 text-[11px] font-bold text-ink-primary">
                 <span className="tabular-nums">9:41</span>
@@ -422,17 +398,14 @@ export function HeroExperience() {
                   aria-hidden="true"
                   className="h-4 w-20 rounded-full bg-[#040814] ring-1 ring-white/10"
                 />
-                <span className="flex items-center gap-1 text-[10px] font-semibold text-ink-muted">
-                  5G
-                </span>
+                <span className="text-[10px] font-semibold text-ink-muted">5G</span>
               </div>
 
-              {/* Sheet Drag Handle */}
               <div className="flex justify-center pt-2">
                 <span className="h-1 w-10 rounded-full bg-line-strong" aria-hidden="true" />
               </div>
 
-              {/* Bolt-style Filter Pills (Recommended | Faster | Cheaper) */}
+              {/* Filter Pills */}
               <div className="mt-3 flex items-center gap-1.5 px-4">
                 {(
                   [
@@ -459,7 +432,7 @@ export function HeroExperience() {
                 })}
               </div>
 
-              {/* Vehicle Tier List with Bespoke 3D Transparent WebP Cars */}
+              {/* 3D Fleet Tier Rows (Clean non-wrapping typography) */}
               <div className="mt-3 space-y-2 px-4">
                 {displayedEstimates.map((tier) => {
                   const selected = tier.code === activeTier.code;
@@ -478,7 +451,7 @@ export function HeroExperience() {
                           : "border-line-subtle bg-surface/60 hover:border-line-strong"
                       }`}
                     >
-                      <div className="flex items-center gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
                         <div className="relative h-12 w-16 shrink-0">
                           <Image
                             src={vis.img}
@@ -491,16 +464,16 @@ export function HeroExperience() {
                             }`}
                           />
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-display text-sm font-bold text-ink-primary">
+                            <span className="whitespace-nowrap font-display text-sm font-bold text-ink-primary">
                               {tier.name}
                             </span>
-                            <span className="rounded bg-brand-primary px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white">
+                            <span className="shrink-0 rounded bg-brand-primary px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-white">
                               {vis.tag}
                             </span>
                           </div>
-                          <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-ink-muted">
+                          <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-muted">
                             <span>{vis.etaMin} min</span>
                             <span>·</span>
                             <span className="inline-flex items-center gap-0.5">
@@ -508,16 +481,16 @@ export function HeroExperience() {
                               {vis.seats}
                             </span>
                             <span>·</span>
-                            <span>{vis.desc}</span>
+                            <span className="truncate">{vis.desc}</span>
                           </p>
                         </div>
                       </div>
 
-                      <div className="text-right">
-                        <p className="font-display text-sm font-extrabold tabular-nums text-ink-primary">
+                      <div className="shrink-0 text-right">
+                        <p className="whitespace-nowrap font-display text-sm font-extrabold tabular-nums text-ink-primary">
                           {formatNgnFromKobo(tier.recommendedFareKobo)}
                         </p>
-                        <p className="text-[11px] tabular-nums text-ink-muted">
+                        <p className="whitespace-nowrap text-[11px] tabular-nums text-ink-muted">
                           min {formatNgnFromKobo(tier.minBidFareKobo)}
                         </p>
                       </div>
@@ -526,8 +499,8 @@ export function HeroExperience() {
                 })}
               </div>
 
-              {/* Interactive Fair-Offer Bar inside the Peeking Phone */}
-              <div className="mx-4 mt-3 flex items-center justify-between rounded-card border border-line-brand bg-surface px-3 py-2">
+              {/* Interactive Fair-Offer Bar */}
+              <div className="mx-4 mt-3 flex items-center justify-between rounded-card border border-line-brand bg-surface px-3.5 py-2.5">
                 <div>
                   <p className="text-[11px] font-semibold text-ink-muted">
                     {activeTier.pricingMode === "BIDDING" ? "Your Fair Offer" : "Upfront Fixed Price"}
@@ -538,13 +511,16 @@ export function HeroExperience() {
                 </div>
 
                 {activeTier.pricingMode === "BIDDING" ? (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       aria-label="Decrease offer by 200 Naira"
                       onClick={() =>
                         setBidDeltaKobo((prev) =>
-                          Math.max(activeTier.minBidFareKobo - activeTier.recommendedFareKobo, prev - 20_000)
+                          Math.max(
+                            activeTier.minBidFareKobo - activeTier.recommendedFareKobo,
+                            prev - 20_000
+                          )
                         )
                       }
                       className="flex h-9 w-9 items-center justify-center rounded-full border border-line-strong bg-elevated text-ink-primary transition-colors hover:border-brand-primary hover:text-ink-accent"
