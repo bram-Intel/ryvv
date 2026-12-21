@@ -12,6 +12,9 @@ import { createAuthGuards } from "./modules/identity/auth-guard.js";
 import { registerAuthRoutes } from "./modules/identity/auth-routes.js";
 import { JwtService } from "./modules/identity/jwt.js";
 import { MultiChannelOtpDispatcher } from "./modules/identity/otp-providers.js";
+import { registerFinanceRoutes } from "./modules/ledger/finance-routes.js";
+import { LedgerService } from "./modules/ledger/ledger-service.js";
+import { PaystackGateway } from "./modules/ledger/payment-gateway.js";
 import { createRealtimeGateway, type RealtimeGateway } from "./modules/realtime/socket-gateway.js";
 import { registerTripRoutes } from "./modules/rides/trip-routes.js";
 import { TripService } from "./modules/rides/trip-service.js";
@@ -52,6 +55,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const guards = createAuthGuards(jwtService);
     const geoService = new GeoMatchingService(redis.client);
     const storageService = new R2StorageService(env);
+    const ledgerService = new LedgerService(dbConn.db);
+    const paymentGateway = new PaystackGateway(env);
 
     realtime = createRealtimeGateway({
       httpServer: app.server,
@@ -62,7 +67,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       corsOrigin: env.CORS_ORIGIN
     });
 
-    const tripService = new TripService(dbConn.db, redis.client, geoService, realtime);
+    const tripService = new TripService(
+      dbConn.db,
+      redis.client,
+      geoService,
+      realtime,
+      ledgerService
+    );
 
     registerAuthRoutes(app, {
       db: dbConn.db,
@@ -87,6 +98,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
     registerTripRoutes(app, {
       tripService,
+      guards
+    });
+
+    registerFinanceRoutes(app, {
+      db: dbConn.db,
+      ledgerService,
+      paymentGateway,
       guards
     });
 
@@ -127,7 +145,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get("/v1/meta", async () => ({
     name: "RYVV Mobility API",
-    version: "0.4.0",
+    version: "0.5.0",
     supportedServices: SERVICE_TYPES,
     supportedPricingModes: PRICING_MODES
   }));

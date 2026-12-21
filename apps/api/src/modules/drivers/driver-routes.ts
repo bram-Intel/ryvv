@@ -423,7 +423,8 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
         .limit(1);
 
       const ceiling = zone?.driverDebtCeilingKobo ?? 1_000_000;
-      if ((commissionDueAccount?.balanceKobo ?? 0) >= ceiling) {
+      const owedKobo = Math.max(0, -(commissionDueAccount?.balanceKobo ?? 0));
+      if (owedKobo >= ceiling) {
         return reply.code(403).send({
           error: {
             code: "COMMISSION_DEBT_LIMIT_REACHED",

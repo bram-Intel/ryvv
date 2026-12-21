@@ -34,6 +34,8 @@ const envSchema = z.object({
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
   R2_BUCKET_NAME: z.string().default("ryvv-kyc-media"),
+  PAYSTACK_SECRET_KEY: z.string().optional(),
+  PAYSTACK_WEBHOOK_SECRET: z.string().default("ryvv-dev-paystack-webhook-secret"),
   CORS_ORIGIN: z.string().default("*")
 });
 

@@ -296,7 +296,8 @@ export async function seedDatabase(databaseUrl: string): Promise<{
       { code: "SYS_PLATFORM_REVENUE_NGN", accountType: "PLATFORM_REVENUE" as const },
       { code: "SYS_LAGOS_LEVY_PAYABLE_NGN", accountType: "STATE_LEVY_PAYABLE" as const },
       { code: "SYS_PAYSTACK_CLEARING_NGN", accountType: "PAYSTACK_CLEARING" as const },
-      { code: "SYS_CASH_CLEARING_NGN", accountType: "CASH_CLEARING" as const }
+      { code: "SYS_CASH_CLEARING_NGN", accountType: "CASH_CLEARING" as const },
+      { code: "SYS_TRIP_ESCROW_NGN", accountType: "TRIP_ESCROW" as const }
     ];
 
     for (const acc of systemAccounts) {

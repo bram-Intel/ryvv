@@ -34,8 +34,15 @@ export const ledgerAccountTypeEnum = pgEnum("ledger_account_type", [
   "PLATFORM_REVENUE",
   "STATE_LEVY_PAYABLE",
   "PAYSTACK_CLEARING",
-  "CASH_CLEARING"
+  "CASH_CLEARING",
+  "TRIP_ESCROW"
 ]);
+export const paymentProviderEnum = pgEnum("payment_provider", ["PAYSTACK", "FLUTTERWAVE"]);
+export const paymentPurposeEnum = pgEnum("payment_purpose", [
+  "RIDER_WALLET_TOPUP",
+  "DRIVER_COMMISSION_SETTLEMENT"
+]);
+export const paymentTxStatusEnum = pgEnum("payment_tx_status", ["PENDING", "SUCCEEDED", "FAILED"]);
 export const incidentSeverityEnum = pgEnum("incident_severity", [
   "LOW",
   "MEDIUM",

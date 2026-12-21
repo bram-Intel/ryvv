@@ -36,6 +36,7 @@ import type { Redis } from "ioredis";
 import { LockAcquisitionError, withDistributedLock } from "../../lib/locks.js";
 import { recordAuditLog } from "../audit/audit-service.js";
 import type { GeoMatchingService } from "../geo/geo-service.js";
+import { LedgerDomainError, type LedgerService } from "../ledger/ledger-service.js";
 import type { RealtimeGateway } from "../realtime/socket-gateway.js";
 
 export class TripDomainError extends Error {
@@ -100,7 +101,8 @@ export class TripService {
     private readonly db: RyvvDatabase,
     private readonly redis: Redis,
     private readonly geoService: GeoMatchingService,
-    private readonly realtime: RealtimeGateway
+    private readonly realtime: RealtimeGateway,
+    private readonly ledgerService?: LedgerService
   ) {}
 
   private async resolveZoneByPoint(lat: number, lng: number) {
@@ -502,6 +504,23 @@ export class TripService {
         assertTripTransition(trip.status, "ACCEPTED");
         const now = new Date();
 
+        // For WALLET trips, hold exact agreed fare in internal escrow BEFORE assigning driver
+        if (trip.paymentMethod === "WALLET" && this.ledgerService) {
+          try {
+            await this.ledgerService.holdRiderWalletInEscrow({
+              tripId: trip.id,
+              riderId: trip.riderId,
+              amountKobo: offer.offeredFareKobo,
+              attemptSuffix: `v${trip.version}`
+            });
+          } catch (err) {
+            if (err instanceof LedgerDomainError) {
+              throw new TripDomainError(err.statusCode, err.code, err.message);
+            }
+            throw err;
+          }
+        }
+
         const [updatedTrip] = await this.db
           .update(trips)
           .set({
@@ -645,6 +664,23 @@ export class TripService {
 
         assertTripTransition(trip.status, "ACCEPTED");
         const now = new Date();
+
+        // For WALLET trips, hold exact agreed fare in internal escrow BEFORE assigning driver
+        if (trip.paymentMethod === "WALLET" && this.ledgerService) {
+          try {
+            await this.ledgerService.holdRiderWalletInEscrow({
+              tripId: trip.id,
+              riderId: trip.riderId,
+              amountKobo: agreedFareKobo,
+              attemptSuffix: `v${trip.version}`
+            });
+          } catch (err) {
+            if (err instanceof LedgerDomainError) {
+              throw new TripDomainError(err.statusCode, err.code, err.message);
+            }
+            throw err;
+          }
+        }
 
         const [updatedTrip] = await this.db
           .update(trips)
@@ -801,6 +837,17 @@ export class TripService {
     });
 
     if (targetStatus === "COMPLETED") {
+      if (this.ledgerService) {
+        await this.ledgerService.settleCompletedTrip({
+          tripId: updated.id,
+          driverUserId,
+          paymentMethod: updated.paymentMethod,
+          driverNetKobo: updated.driverNetKobo ?? 0,
+          platformCommissionKobo: updated.platformCommissionKobo ?? 0,
+          stateLevyKobo: updated.stateLevyKobo ?? 0
+        });
+      }
+
       await this.geoService.setDriverBusy(driver.id, false);
       await this.db
         .update(driverProfiles)
@@ -889,6 +936,15 @@ export class TripService {
         ]);
 
         await this.geoService.setDriverBusy(driver.id, false);
+        if (trip.paymentMethod === "WALLET" && trip.agreedFareKobo && this.ledgerService) {
+          await this.ledgerService.refundEscrowToRiderWallet({
+            tripId: trip.id,
+            riderId: trip.riderId,
+            amountKobo: trip.agreedFareKobo,
+            reason: "Driver cancelled pre-arrival (auto-redispatch)",
+            attemptSuffix: `v${trip.version}`
+          });
+        }
         const redispatchedDriverIds = await this.dispatchToNearbyDrivers({
           trip: reopened!,
           excludeDriverIds: new Set([driver.id])
@@ -946,6 +1002,16 @@ export class TripService {
         actorRole,
         metadata: { reason: reason ?? null }
       });
+
+      if (trip.paymentMethod === "WALLET" && trip.agreedFareKobo && this.ledgerService) {
+        await this.ledgerService.refundEscrowToRiderWallet({
+          tripId: trip.id,
+          riderId: trip.riderId,
+          amountKobo: trip.agreedFareKobo,
+          reason: reason ?? "Trip cancelled",
+          attemptSuffix: `v${trip.version}`
+        });
+      }
 
       let driverUserId: string | null = null;
       if (trip.driverId) {
