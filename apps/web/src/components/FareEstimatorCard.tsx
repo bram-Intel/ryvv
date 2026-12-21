@@ -80,7 +80,7 @@ interface EstimateItem {
   minBidFareKobo: number;
 }
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000";
+const API_ESTIMATE_PATH = "/api/v1/trips/estimate";
 
 export function FareEstimatorCard() {
   const [city, setCity] = useState<"lagos" | "abuja">("lagos");
@@ -130,10 +130,10 @@ export function FareEstimatorCard() {
     return { distanceMeters, durationSeconds, items };
   }, [pickup, dropoff, preset]);
 
-  // Query live RYVV API when available (gracefully falls back if offline)
+  // Query live RYVV API through same-origin rewrite (gracefully falls back if offline)
   useEffect(() => {
     const controller = new AbortController();
-    fetch(`${API_URL}/v1/trips/estimate`, {
+    fetch(API_ESTIMATE_PATH, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -151,7 +151,10 @@ export function FareEstimatorCard() {
           } | null
         ) => {
           if (data?.estimates && data.estimates.length > 0 && data.route) {
-            setLiveEstimates(data.estimates);
+            const sorted = [...data.estimates].sort(
+              (a, b) => a.recommendedFareKobo - b.recommendedFareKobo
+            );
+            setLiveEstimates(sorted);
             setLiveRoute(data.route);
             setConnectedLive(true);
           }
@@ -180,8 +183,8 @@ export function FareEstimatorCard() {
   };
 
   return (
-    <div className="rounded-container border border-line-subtle bg-elevated p-5 shadow-xl shadow-brand-primary/5 sm:p-6">
-      <div className="flex items-center justify-between gap-3 border-b border-line-subtle pb-4">
+    <div className="rounded-container border border-line-subtle bg-elevated p-4 shadow-xl shadow-brand-primary/5 sm:p-5">
+      <div className="flex items-center justify-between gap-3 border-b border-line-subtle pb-3">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-ink-accent">
             Live Fare Preview
@@ -205,7 +208,7 @@ export function FareEstimatorCard() {
                 role="tab"
                 aria-selected={active}
                 onClick={() => handleCityChange(slug)}
-                className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                className={`min-h-[34px] rounded-full px-3.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
                   active
                     ? "bg-brand-primary text-white shadow-sm"
                     : "text-ink-secondary hover:text-ink-primary"
@@ -218,8 +221,8 @@ export function FareEstimatorCard() {
         </div>
       </div>
 
-      {/* Pickup & Dropoff Selectors */}
-      <div className="mt-4 space-y-3">
+      {/* Pickup & Dropoff Selectors (Side-by-side on sm+ for compact above-the-fold fit) */}
+      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         <label className="block">
           <span className="mb-1 flex items-center gap-1.5 text-xs font-medium text-ink-muted">
             <MapPin className="h-3.5 w-3.5 text-brand-primary" aria-hidden="true" />
@@ -234,7 +237,7 @@ export function FareEstimatorCard() {
                 setDropoffIdx((next + 1) % preset.landmarks.length);
               }
             }}
-            className="min-h-[44px] w-full rounded-input border border-line-subtle bg-surface px-3.5 text-sm font-medium text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+            className="min-h-[44px] w-full truncate rounded-input border border-line-subtle bg-surface px-3 text-sm font-medium text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
           >
             {preset.landmarks.map((lm, idx) => (
               <option key={lm.label} value={idx}>
@@ -258,7 +261,7 @@ export function FareEstimatorCard() {
                 setPickupIdx((next + 1) % preset.landmarks.length);
               }
             }}
-            className="min-h-[44px] w-full rounded-input border border-line-subtle bg-surface px-3.5 text-sm font-medium text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+            className="min-h-[44px] w-full truncate rounded-input border border-line-subtle bg-surface px-3 text-sm font-medium text-ink-primary focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
           >
             {preset.landmarks.map((lm, idx) => (
               <option key={lm.label} value={idx}>
@@ -270,7 +273,7 @@ export function FareEstimatorCard() {
       </div>
 
       {/* Route Telemetry */}
-      <div className="mt-4 flex items-center justify-between rounded-input bg-surface px-3.5 py-2.5 text-xs text-ink-secondary">
+      <div className="mt-3 flex items-center justify-between rounded-input bg-surface px-3.5 py-2 text-xs text-ink-secondary">
         <span className="inline-flex items-center gap-1.5 tabular-nums font-medium">
           <Clock className="h-3.5 w-3.5 text-ink-accent" aria-hidden="true" />
           ~{Math.max(1, Math.round(route.durationSeconds / 60))} mins ·{" "}
@@ -282,7 +285,7 @@ export function FareEstimatorCard() {
       </div>
 
       {/* Vehicle Tiers */}
-      <div className="mt-4 space-y-2">
+      <div className="mt-3 space-y-2">
         {estimates.map((tier) => {
           const selected = tier.code === activeTier.code;
           return (
@@ -290,7 +293,7 @@ export function FareEstimatorCard() {
               key={tier.code}
               type="button"
               onClick={() => setSelectedCode(tier.code)}
-              className={`flex min-h-[56px] w-full items-center justify-between rounded-card border px-4 py-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+              className={`flex min-h-[50px] w-full items-center justify-between rounded-card border px-3.5 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
                 selected
                   ? "border-brand-primary bg-tint"
                   : "border-line-subtle bg-surface hover:border-line-strong"
@@ -298,7 +301,7 @@ export function FareEstimatorCard() {
             >
               <div className="flex items-center gap-3">
                 <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-input ${
+                  className={`flex h-8 w-8 items-center justify-center rounded-input ${
                     selected
                       ? "bg-brand-primary text-white"
                       : "bg-elevated text-ink-secondary ring-1 ring-line-subtle"
@@ -307,8 +310,10 @@ export function FareEstimatorCard() {
                   <Car className="h-4 w-4" aria-hidden="true" />
                 </span>
                 <div>
-                  <p className="text-sm font-semibold text-ink-primary">{tier.name}</p>
-                  <p className="text-xs text-ink-muted">
+                  <p className="text-sm font-semibold leading-tight text-ink-primary">
+                    {tier.name}
+                  </p>
+                  <p className="mt-0.5 text-xs text-ink-muted">
                     {tier.pricingMode === "BIDDING"
                       ? `Offers from ${formatNgnFromKobo(tier.minBidFareKobo)}`
                       : "Guaranteed upfront price"}
@@ -325,13 +330,13 @@ export function FareEstimatorCard() {
 
       <a
         href="#download"
-        className="ryvv-cta-gradient mt-5 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full px-6 text-sm font-semibold text-white shadow-md shadow-brand-primary/20 transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-elevated"
+        className="ryvv-cta-gradient mt-4 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-full px-6 text-sm font-semibold text-white shadow-md shadow-brand-primary/20 transition-transform active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-elevated"
       >
         <span>Book {activeTier.name} in the App</span>
         <ArrowRight className="h-4 w-4" aria-hidden="true" />
       </a>
 
-      <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-[11px] text-ink-muted">
+      <p className="mt-2.5 flex items-center justify-center gap-1.5 text-center text-[11px] text-ink-muted">
         <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
         4-digit pickup PIN · Cash or instant-refund RYVV Wallet
       </p>

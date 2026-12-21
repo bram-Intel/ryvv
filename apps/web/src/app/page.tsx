@@ -29,44 +29,44 @@ export default function HomePage() {
       <SiteHeader />
 
       <main>
-        {/* 1. HERO — Editorial Asymmetric Split with Live Fare Estimator */}
-        <section className="ryvv-runway-bg border-b border-line-subtle">
-          <div className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-14 sm:px-6 lg:grid-cols-12 lg:py-20">
+        {/* 1. HERO — Above-the-Fold Calibrated Asymmetric Split with Live Fare Estimator */}
+        <section className="ryvv-runway-bg border-b border-line-subtle lg:flex lg:min-h-[calc(100svh-4rem)] lg:items-center">
+          <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-10 lg:py-8">
             <div className="lg:col-span-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-line-brand bg-tint px-3.5 py-1.5 text-xs font-semibold text-ink-accent">
+              <div className="inline-flex items-center gap-2 rounded-full border border-line-brand bg-tint px-3.5 py-1 text-xs font-semibold text-ink-accent">
                 <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
                 Launching in Lagos &amp; Abuja
               </div>
 
-              <h1 className="mt-5 font-display text-4xl font-extrabold tracking-tight text-ink-primary sm:text-5xl lg:text-[54px] lg:leading-[1.06]">
+              <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-ink-primary sm:text-4xl lg:text-[46px] lg:leading-[1.06]">
                 {RYVV_BRAND.heroHeadline}{" "}
                 <span className="bg-gradient-to-r from-[#0B4FD9] to-[#18A0FB] bg-clip-text text-transparent">
                   {RYVV_BRAND.heroSubline}
                 </span>
               </h1>
 
-              <p className="mt-5 max-w-xl text-base leading-relaxed text-ink-secondary sm:text-lg">
+              <p className="mt-4 max-w-xl text-sm leading-relaxed text-ink-secondary sm:text-base">
                 Everyday city rides built for Lagos and Abuja — with verified drivers, fair bidding
                 or upfront fares, 4-digit pickup PIN security, and zero card-hold headaches.
               </p>
 
-              <div className="mt-8 flex flex-wrap items-center gap-3.5">
+              <div className="mt-6 flex flex-wrap items-center gap-3">
                 <a
                   href="#download"
-                  className="ryvv-cta-gradient inline-flex min-h-[48px] items-center gap-2 rounded-full px-7 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+                  className="ryvv-cta-gradient inline-flex min-h-[46px] items-center gap-2 rounded-full px-6 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
                 >
                   <span>Get Started</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </a>
                 <a
                   href="#drive"
-                  className="inline-flex min-h-[48px] items-center rounded-full border border-line-strong bg-elevated px-6 text-sm font-semibold text-ink-primary transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
+                  className="inline-flex min-h-[46px] items-center rounded-full border border-line-strong bg-elevated px-6 text-sm font-semibold text-ink-primary transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
                 >
                   Drive with RYVV
                 </a>
               </div>
 
-              <dl className="mt-9 grid max-w-lg grid-cols-3 gap-4 border-t border-line-subtle pt-6">
+              <dl className="mt-7 grid max-w-lg grid-cols-3 gap-4 border-t border-line-subtle pt-5">
                 <div>
                   <dt className="text-xs font-medium text-ink-muted">Verification</dt>
                   <dd className="mt-1 font-display text-sm font-bold text-ink-primary">
