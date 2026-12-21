@@ -67,10 +67,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       });
     }
 
-    // 1. Per-IP & per-target hourly rate limits (strict in dev/prod; relaxed in automated test runs)
+    // 1. Per-IP & per-target hourly rate limits (strict anti-SMS-pumping in production; generous for local dev/test)
     const ip = request.ip ?? "unknown";
-    const ipMaxPerHour = env.NODE_ENV === "test" ? 1_000 : 20;
-    const targetMaxPerHour = env.NODE_ENV === "test" ? 500 : 5;
+    const isProd = env.NODE_ENV === "production";
+    const ipMaxPerHour = isProd ? 20 : 500;
+    const targetMaxPerHour = isProd ? 5 : 100;
 
     const ipLimit = await redis.checkRateLimit(`otp:ip:${ip}`, ipMaxPerHour, 3600);
     if (!ipLimit.allowed) {
