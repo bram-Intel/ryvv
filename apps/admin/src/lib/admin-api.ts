@@ -1,0 +1,195 @@
+import type { DriverStatus, OtpChannel, PricingMode, UserRole } from "@ryvv/shared";
+
+export interface AdminSession {
+  accessToken: string;
+  refreshToken: string;
+  user: {
+    id: string;
+    role: UserRole;
+    email: string | null;
+    phoneE164: string | null;
+    fullName: string | null;
+  };
+}
+
+export interface SystemHealth {
+  status: string;
+  checks?: { postgres: string; redis: string };
+}
+
+export interface FinanceSummary {
+  invariantBalanced: boolean;
+  globalNetSumKobo: number;
+  totalAccounts: number;
+  platformRevenueKobo: number;
+  stateLevyPayableKobo: number;
+  tripEscrowHeldKobo: number;
+  paystackClearingKobo: number;
+}
+
+export interface AdminVehicleCategory {
+  id: string;
+  code: string;
+  name: string;
+  baseFareKobo: number;
+  perKmKobo: number;
+  perMinuteKobo: number;
+  minFareKobo: number;
+  commissionBps: number;
+  minBidRatioBps: number;
+}
+
+export interface AdminZone {
+  id: string;
+  slug: string;
+  name: string;
+  stateCode: string;
+  currency: string;
+  pricingMode: PricingMode;
+  stateLevyKobo: number;
+  requiredKycDocs: string[];
+  categories: AdminVehicleCategory[];
+}
+
+export interface AdminDriverRow {
+  driverId: string;
+  userId: string;
+  zoneId: string;
+  status: DriverStatus;
+  isOnline: boolean;
+  ratingAvg: string;
+  completedTripsCount: number;
+  fullName: string | null;
+  phoneE164: string | null;
+  email: string | null;
+  createdAt: string;
+}
+
+export interface SweepResult {
+  expiredDocumentsCount: number;
+  suspendedDriverIds: string[];
+  expiringSoonCount: number;
+}
+
+async function parseJson<T>(res: Response): Promise<T> {
+  const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
+  if (!res.ok) {
+    throw new Error(data.error?.message ?? `Request failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function requestOtp(channel: OtpChannel, target: string) {
+  const payload =
+    channel === "EMAIL" ? { channel, email: target } : { channel, phone: target };
+  const res = await fetch("/api/v1/auth/otp/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<{ sent: boolean; channel: OtpChannel; devOtpCode?: string }>(res);
+}
+
+export async function verifyOtp(channel: OtpChannel, target: string, code: string) {
+  const payload =
+    channel === "EMAIL"
+      ? { channel, email: target, code }
+      : { channel, phone: target, code };
+  const res = await fetch("/api/v1/auth/otp/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<AdminSession>(res);
+}
+
+export async function fetchHealth(): Promise<SystemHealth> {
+  const res = await fetch("/api/health");
+  return parseJson<SystemHealth>(res);
+}
+
+export async function fetchFinanceSummary(token: string): Promise<FinanceSummary> {
+  const res = await fetch("/api/v1/admin/finance/summary", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<FinanceSummary>(res);
+}
+
+export async function fetchZones(): Promise<{ zones: AdminZone[] }> {
+  const res = await fetch("/api/v1/zones");
+  return parseJson<{ zones: AdminZone[] }>(res);
+}
+
+export async function toggleZonePricingMode(
+  token: string,
+  zoneId: string,
+  pricingMode: PricingMode
+) {
+  const res = await fetch(`/api/v1/admin/zones/${zoneId}/pricing-mode`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ pricingMode })
+  });
+  return parseJson<{ zone: { id: string; pricingMode: PricingMode } }>(res);
+}
+
+export async function fetchDrivers(
+  token: string,
+  filters?: { status?: string; zoneId?: string }
+): Promise<{ drivers: AdminDriverRow[] }> {
+  const params = new URLSearchParams();
+  if (filters?.status && filters.status !== "ALL") params.set("status", filters.status);
+  if (filters?.zoneId) params.set("zoneId", filters.zoneId);
+  const qs = params.toString();
+  const res = await fetch(`/api/v1/admin/drivers${qs ? `?${qs}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<{ drivers: AdminDriverRow[] }>(res);
+}
+
+export async function updateDriverStatus(
+  token: string,
+  driverId: string,
+  status: DriverStatus,
+  reason?: string
+) {
+  const res = await fetch(`/api/v1/admin/drivers/${driverId}/status`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ status, reason })
+  });
+  return parseJson<{ driver: { id: string; status: DriverStatus } }>(res);
+}
+
+export async function runExpiredDocSweep(token: string): Promise<SweepResult> {
+  const res = await fetch("/api/v1/admin/drivers/sweep-expired", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<SweepResult>(res);
+}
+
+export async function downloadDriverRegistryCsv(token: string, zoneId?: string): Promise<void> {
+  const params = new URLSearchParams({ format: "csv" });
+  if (zoneId) params.set("zoneId", zoneId);
+  const res = await fetch(`/api/v1/admin/drivers/export?${params.toString()}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  if (!res.ok) throw new Error(`Export failed (${res.status})`);
+  const csvText = await res.text();
+  const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `ryvv-driver-registry-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

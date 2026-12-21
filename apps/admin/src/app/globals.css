@@ -1,0 +1,63 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Velocity Daylight (Light Theme — synced with @ryvv/ui-tokens) */
+  --ryvv-bg-canvas: #f6f9fe;
+  --ryvv-bg-surface: #ffffff;
+  --ryvv-bg-elevated: #ffffff;
+  --ryvv-bg-subtle-tint: #ebf3ff;
+  --ryvv-border-subtle: #e2eaf6;
+  --ryvv-border-strong: #c5d5ee;
+  --ryvv-border-brand: rgba(11, 79, 217, 0.25);
+  --ryvv-text-primary: #071430;
+  --ryvv-text-secondary: #334155;
+  --ryvv-text-muted: #52637a;
+  --ryvv-text-brand-accent: #0b4fd9;
+  --ryvv-brand-primary: #0b4fd9;
+  --ryvv-brand-primary-hover: #083eb0;
+  --ryvv-brand-sky: #18a0fb;
+  color-scheme: light;
+}
+
+.dark {
+  /* Midnight Runway (Dark Theme — synced with @ryvv/ui-tokens) */
+  --ryvv-bg-canvas: #040814;
+  --ryvv-bg-surface: #0a1224;
+  --ryvv-bg-elevated: #101b33;
+  --ryvv-bg-subtle-tint: rgba(24, 160, 251, 0.12);
+  --ryvv-border-subtle: rgba(148, 163, 184, 0.14);
+  --ryvv-border-strong: rgba(148, 163, 184, 0.28);
+  --ryvv-border-brand: rgba(24, 160, 251, 0.38);
+  --ryvv-text-primary: #f8fafc;
+  --ryvv-text-secondary: #cbd5e1;
+  --ryvv-text-muted: #94a3b8;
+  --ryvv-text-brand-accent: #38bdf8;
+  --ryvv-brand-primary: #1463ff;
+  --ryvv-brand-primary-hover: #2e78ff;
+  --ryvv-brand-sky: #18a0fb;
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--ryvv-bg-canvas);
+  color: var(--ryvv-text-primary);
+  -webkit-font-smoothing: antialiased;
+}
+
+.ryvv-cta-gradient {
+  background: linear-gradient(135deg, #0b4fd9 0%, #18a0fb 100%);
+}
+
+.ryvv-cta-gradient:hover {
+  background: linear-gradient(135deg, #083eb0 0%, #0f8ce3 100%);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
