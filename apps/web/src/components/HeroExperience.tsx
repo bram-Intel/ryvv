@@ -237,10 +237,10 @@ export function HeroExperience() {
   };
 
   return (
-    <section className="ryvv-hero-atmosphere relative flex overflow-hidden border-b border-line-subtle lg:min-h-[calc(100svh-4rem)]">
-      <div className="mx-auto grid w-full max-w-6xl items-center gap-10 px-4 pt-8 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:pt-8">
+    <section className="ryvv-hero-atmosphere relative flex overflow-x-clip border-b border-line-subtle lg:min-h-[calc(100svh-4rem)]">
+      <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-4 pt-6 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:pt-8">
         {/* LEFT COLUMN — Signature RYVV Velocity Planner (Centered Vertically) */}
-        <div className="flex flex-col justify-center pb-8 lg:col-span-6 lg:pb-12">
+        <div className="flex min-w-0 flex-col justify-center pb-2 lg:col-span-6 lg:pb-12">
           {/* RYVV Dual-City Selector */}
           <div className="flex flex-wrap items-center gap-2.5">
             <div
@@ -388,15 +388,15 @@ export function HeroExperience() {
         </div>
 
         {/* RIGHT COLUMN — Interactive Mobile Device Peek Seated Flush on Hero Bottom */}
-        <div className="animate-ryvv-peek flex justify-center self-end lg:col-span-6 lg:justify-end">
-          <div className="relative w-full max-w-[405px] rounded-t-[44px] border-x-[7px] border-t-[7px] border-[#0B4FD9]/85 bg-[#071022] px-2.5 pt-2.5 shadow-[0_-18px_60px_-15px_rgba(11,79,217,0.35)]">
-            <div className="overflow-hidden rounded-t-[34px] bg-elevated pb-6">
+        <div className="animate-ryvv-peek flex min-w-0 justify-center self-end lg:col-span-6 lg:justify-end">
+          <div className="relative w-full max-w-full rounded-t-[36px] border-x-[5px] border-t-[5px] border-[#0B4FD9]/85 bg-[#071022] px-2 pt-2 shadow-[0_-18px_60px_-15px_rgba(11,79,217,0.35)] sm:max-w-[405px] sm:rounded-t-[44px] sm:border-x-[7px] sm:border-t-[7px] sm:px-2.5 sm:pt-2.5">
+            <div className="overflow-hidden rounded-t-[28px] bg-elevated pb-5 sm:rounded-t-[34px] sm:pb-6">
               {/* iOS Status Bar + Dynamic Island */}
-              <div className="flex items-center justify-between bg-surface/80 px-6 pb-2 pt-3 text-[11px] font-bold text-ink-primary">
+              <div className="flex items-center justify-between bg-surface/80 px-5 pb-2 pt-2.5 text-[11px] font-bold text-ink-primary sm:px-6 sm:pt-3">
                 <span className="tabular-nums">9:41</span>
                 <span
                   aria-hidden="true"
-                  className="h-4 w-20 rounded-full bg-[#040814] ring-1 ring-white/10"
+                  className="h-3.5 w-16 rounded-full bg-[#040814] ring-1 ring-white/10 sm:h-4 sm:w-20"
                 />
                 <span className="text-[10px] font-semibold text-ink-muted">5G</span>
               </div>
@@ -406,7 +406,7 @@ export function HeroExperience() {
               </div>
 
               {/* Filter Pills */}
-              <div className="mt-3 flex items-center gap-1.5 px-4">
+              <div className="mt-3 flex items-center gap-1.5 px-3 sm:px-4">
                 {(
                   [
                     { id: "recommended", label: "Recommended" },
@@ -420,7 +420,7 @@ export function HeroExperience() {
                       key={tab.id}
                       type="button"
                       onClick={() => setPhoneFilter(tab.id)}
-                      className={`min-h-[34px] rounded-full px-3 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                      className={`min-h-[34px] whitespace-nowrap rounded-full px-2.5 text-[11px] font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:px-3 sm:text-xs ${
                         active
                           ? "border border-brand-primary bg-tint text-ink-accent"
                           : "border border-transparent bg-surface text-ink-secondary hover:text-ink-primary"
@@ -432,8 +432,8 @@ export function HeroExperience() {
                 })}
               </div>
 
-              {/* 3D Fleet Tier Rows (Clean non-wrapping typography) */}
-              <div className="mt-3 space-y-2 px-4">
+              {/* 3D Fleet Tier Rows (Zero overflow on 360px–375px mobile screens) */}
+              <div className="mt-3 space-y-2 px-3 sm:px-4">
                 {displayedEstimates.map((tier) => {
                   const selected = tier.code === activeTier.code;
                   const vis = TIER_VISUALS[tier.code] ?? TIER_VISUALS.ECONOMY!;
@@ -445,14 +445,14 @@ export function HeroExperience() {
                         setSelectedCode(tier.code);
                         setBidDeltaKobo(0);
                       }}
-                      className={`group flex w-full items-center justify-between gap-2 rounded-card border p-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                      className={`group flex w-full items-center justify-between gap-2 rounded-card border p-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary sm:p-2.5 ${
                         selected
                           ? "border-brand-primary bg-tint shadow-sm"
                           : "border-line-subtle bg-surface/60 hover:border-line-strong"
                       }`}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <div className="relative h-12 w-16 shrink-0">
+                      <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+                        <div className="relative h-10 w-12 shrink-0 sm:h-12 sm:w-16">
                           <Image
                             src={vis.img}
                             alt={tier.name}
@@ -465,32 +465,32 @@ export function HeroExperience() {
                           />
                         </div>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="whitespace-nowrap font-display text-sm font-bold text-ink-primary">
+                          <div className="flex flex-wrap items-center gap-1 sm:flex-nowrap sm:gap-1.5">
+                            <span className="truncate font-display text-[13px] font-bold text-ink-primary sm:text-sm">
                               {tier.name}
                             </span>
                             <span className="shrink-0 rounded bg-brand-primary px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-white">
                               {vis.tag}
                             </span>
                           </div>
-                          <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11px] text-ink-muted">
-                            <span>{vis.etaMin} min</span>
+                          <p className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-muted sm:gap-1.5">
+                            <span className="whitespace-nowrap">{vis.etaMin} min</span>
                             <span>·</span>
-                            <span className="inline-flex items-center gap-0.5">
+                            <span className="inline-flex shrink-0 items-center gap-0.5">
                               <Users className="h-3 w-3" aria-hidden="true" />
                               {vis.seats}
                             </span>
-                            <span>·</span>
-                            <span className="truncate">{vis.desc}</span>
+                            <span className="hidden sm:inline">·</span>
+                            <span className="hidden truncate sm:inline">{vis.desc}</span>
                           </p>
                         </div>
                       </div>
 
                       <div className="shrink-0 text-right">
-                        <p className="whitespace-nowrap font-display text-sm font-extrabold tabular-nums text-ink-primary">
+                        <p className="whitespace-nowrap font-display text-[13px] font-extrabold tabular-nums text-ink-primary sm:text-sm">
                           {formatNgnFromKobo(tier.recommendedFareKobo)}
                         </p>
-                        <p className="whitespace-nowrap text-[11px] tabular-nums text-ink-muted">
+                        <p className="whitespace-nowrap text-[10px] tabular-nums text-ink-muted sm:text-[11px]">
                           min {formatNgnFromKobo(tier.minBidFareKobo)}
                         </p>
                       </div>
@@ -500,7 +500,7 @@ export function HeroExperience() {
               </div>
 
               {/* Interactive Fair-Offer Bar */}
-              <div className="mx-4 mt-3 flex items-center justify-between rounded-card border border-line-brand bg-surface px-3.5 py-2.5">
+              <div className="mx-3 mt-3 flex items-center justify-between rounded-card border border-line-brand bg-surface px-3 py-2.5 sm:mx-4 sm:px-3.5">
                 <div>
                   <p className="text-[11px] font-semibold text-ink-muted">
                     {activeTier.pricingMode === "BIDDING" ? "Your Fair Offer" : "Upfront Fixed Price"}

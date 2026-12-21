@@ -15,7 +15,7 @@ import { VelocityCutoutBand } from "@/components/VelocityCutoutBand";
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen bg-canvas text-ink-primary">
+    <div className="min-h-screen overflow-x-clip bg-canvas text-ink-primary">
       <SiteHeader />
 
       <main>
@@ -274,16 +274,16 @@ export default function HomePage() {
                 <StoreBadges className="mt-7" />
               </div>
 
-              {/* Floating 3D Fleet Composition — Clean separation, zero overlap */}
+              {/* Floating 3D Fleet Composition — Clean separation, zero overlap on mobile & desktop */}
               <div className="relative flex items-center justify-center lg:col-span-5">
-                <div className="grid grid-cols-2 items-end gap-5 sm:gap-6">
+                <div className="grid w-full max-w-md grid-cols-2 items-end gap-4 sm:gap-6">
                   <div className="animate-ryvv-float flex flex-col items-center">
                     <Image
                       src="/fleet/go.webp"
                       alt="RYVV Go 3D Vehicle"
                       width={360}
                       height={259}
-                      className="h-auto w-44 sm:w-52 drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)]"
+                      className="h-auto w-full max-w-[155px] drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)] sm:max-w-[210px]"
                     />
                     <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
                       RYVV Go
@@ -298,7 +298,7 @@ export default function HomePage() {
                       alt="RYVV Executive 3D Vehicle"
                       width={360}
                       height={245}
-                      className="h-auto w-44 sm:w-52 drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)]"
+                      className="h-auto w-full max-w-[155px] drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)] sm:max-w-[210px]"
                     />
                     <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
                       RYVV Executive

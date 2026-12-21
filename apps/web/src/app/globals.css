@@ -156,20 +156,22 @@ body {
   animation: ryvv-peek-rise 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Bolt-inspired 3D Perspective Phone Showcase */
+/* Bolt-inspired 3D Perspective Phone Showcase (desktop 3D tilt; crisp flat framing on mobile) */
 .ryvv-perspective-stage {
   perspective: 1400px;
 }
 
-.ryvv-3d-phone {
-  transform: rotateX(34deg) rotateZ(-2deg) scale(0.97);
-  transform-origin: center top;
-  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.65s ease;
-  will-change: transform;
-}
+@media (min-width: 768px) {
+  .ryvv-3d-phone {
+    transform: rotateX(32deg) rotateZ(-1.5deg) scale(0.97);
+    transform-origin: center top;
+    transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.65s ease;
+    will-change: transform;
+  }
 
-.ryvv-3d-phone:hover {
-  transform: rotateX(12deg) rotateZ(0deg) scale(1);
+  .ryvv-3d-phone:hover {
+    transform: rotateX(10deg) rotateZ(0deg) scale(1);
+  }
 }
 
 /* Scroll Reveal */

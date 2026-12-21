@@ -105,13 +105,14 @@ export function VelocityCutoutBand() {
           </p>
         </div>
 
-        {/* 3D Perspective-Tilted Phone Showcase (Hover smoothly brings it upright!) */}
+        {/* 3D Perspective-Tilted Phone Showcase (Flat crisp card on mobile; 3D perspective on desktop) */}
         <div className="ryvv-perspective-stage mx-auto mt-10 max-w-xl">
-          <div className="ryvv-3d-phone rounded-[36px] border-[8px] border-[#040814] bg-[#F8FBFF] p-4 text-[#071430] shadow-[0_36px_80px_-20px_rgba(4,8,20,0.65)] sm:p-6">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-3 text-xs font-semibold text-slate-500">
-              <span>RYVV Super-App Fleet</span>
-              <span className="rounded-full bg-[#0B4FD9]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#0B4FD9]">
-                Hover to explore
+          <div className="ryvv-3d-phone rounded-[28px] border-[6px] border-[#040814] bg-[#F8FBFF] p-3.5 text-[#071430] shadow-[0_36px_80px_-20px_rgba(4,8,20,0.65)] sm:rounded-[36px] sm:border-[8px] sm:p-6">
+            <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-3 text-xs font-semibold text-slate-500">
+              <span className="truncate">RYVV Super-App Fleet</span>
+              <span className="shrink-0 whitespace-nowrap rounded-full bg-[#0B4FD9]/10 px-2.5 py-0.5 text-[11px] font-bold text-[#0B4FD9]">
+                <span className="md:hidden">6 Services</span>
+                <span className="hidden md:inline">Hover to explore</span>
               </span>
             </div>
 
@@ -119,10 +120,10 @@ export function VelocityCutoutBand() {
               {SUPER_APP_STACK.map((item) => (
                 <div
                   key={item.name}
-                  className="group flex items-center justify-between gap-3 py-3 transition-transform hover:translate-x-1"
+                  className="group flex items-center justify-between gap-2 py-2.5 transition-transform sm:gap-3 sm:py-3 md:hover:translate-x-1"
                 >
-                  <div className="flex items-center gap-3.5">
-                    <div className="relative h-12 w-16 shrink-0">
+                  <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
+                    <div className="relative h-10 w-12 shrink-0 sm:h-12 sm:w-16">
                       <Image
                         src={item.img}
                         alt={item.name}
@@ -131,13 +132,13 @@ export function VelocityCutoutBand() {
                         className="h-full w-full object-contain transition-transform duration-300 group-hover:scale-110"
                       />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <p className="font-display text-sm font-extrabold text-[#071430] sm:text-base">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 sm:gap-2">
+                        <p className="truncate font-display text-[13px] font-extrabold text-[#071430] sm:text-base">
                           {item.name}
                         </p>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[9px] font-bold sm:text-[10px] ${
                             item.live
                               ? "bg-emerald-500/15 text-emerald-700"
                               : "bg-slate-200/80 text-slate-600"
@@ -146,7 +147,7 @@ export function VelocityCutoutBand() {
                           {item.badge}
                         </span>
                       </div>
-                      <p className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                      <p className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11px] text-slate-500 sm:text-xs">
                         <span>{item.eta}</span>
                         <span>·</span>
                         <span className="inline-flex items-center gap-0.5">
@@ -159,7 +160,7 @@ export function VelocityCutoutBand() {
                   </div>
 
                   <span
-                    className={`font-display text-sm font-extrabold tabular-nums sm:text-base ${
+                    className={`shrink-0 whitespace-nowrap font-display text-xs font-extrabold tabular-nums sm:text-base ${
                       item.live ? "text-[#071430]" : "text-slate-400"
                     }`}
                   >
