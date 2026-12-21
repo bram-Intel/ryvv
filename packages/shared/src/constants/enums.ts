@@ -14,6 +14,12 @@ export type ResolvedTripPricingMode = "FIXED" | "BIDDING";
 export const USER_ROLES = ["RIDER", "DRIVER", "ADMIN", "OPS", "FINANCE"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
+export const OTP_CHANNELS = ["WHATSAPP", "SMS", "EMAIL"] as const;
+export type OtpChannel = (typeof OTP_CHANNELS)[number];
+
+export const OTP_PURPOSES = ["LOGIN", "VERIFY_PHONE", "VERIFY_EMAIL", "DELETE_ACCOUNT"] as const;
+export type OtpPurpose = (typeof OTP_PURPOSES)[number];
+
 export const PAYMENT_METHODS = ["CASH", "CARD", "BANK_TRANSFER", "WALLET"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 

@@ -2,7 +2,7 @@ import { buildApp } from "./app.js";
 import { loadEnv } from "./config/env.js";
 
 const env = loadEnv();
-const app = buildApp(env);
+const app = buildApp({ envOverrides: env, connectInfra: true });
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, "Graceful shutdown initiated");

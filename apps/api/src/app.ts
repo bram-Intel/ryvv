@@ -1,25 +1,101 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import helmet from "@fastify/helmet";
+import { createDbConnection, sql, type DbConnection } from "@ryvv/db";
 import { PRICING_MODES, SERVICE_TYPES } from "@ryvv/shared";
 import { loadEnv, type AppEnv } from "./config/env.js";
+import { createRedisService, type RedisService } from "./lib/redis.js";
+import { createAuthGuards } from "./modules/identity/auth-guard.js";
+import { registerAuthRoutes } from "./modules/identity/auth-routes.js";
+import { JwtService } from "./modules/identity/jwt.js";
+import { MultiChannelOtpDispatcher } from "./modules/identity/otp-providers.js";
+import { registerZoneRoutes } from "./modules/zones/zone-routes.js";
 
-export function buildApp(envOverrides?: Partial<AppEnv>): FastifyInstance {
-  const env = { ...loadEnv(), ...envOverrides };
+export interface BuildAppOptions {
+  envOverrides?: Partial<AppEnv>;
+  /** Set false for isolated unit tests that don't require live Postgres/Redis */
+  connectInfra?: boolean;
+}
+
+export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
+  const env = { ...loadEnv(), ...options.envOverrides };
+  const connectInfra = options.connectInfra ?? true;
 
   const app = Fastify({
     logger: env.NODE_ENV === "test" ? false : { level: env.LOG_LEVEL },
-    requestIdHeader: "x-request-id"
+    requestIdHeader: "x-request-id",
+    trustProxy: true
   });
 
-  app.get("/health", async () => ({
-    status: "ok",
-    service: "ryvv-api",
-    env: env.NODE_ENV,
-    timestamp: new Date().toISOString()
-  }));
+  void app.register(helmet, { contentSecurityPolicy: false });
+  void app.register(cors, {
+    origin: env.CORS_ORIGIN === "*" ? true : env.CORS_ORIGIN.split(",").map((o) => o.trim()),
+    credentials: true
+  });
+
+  let dbConn: DbConnection | null = null;
+  let redis: RedisService | null = null;
+
+  if (connectInfra) {
+    dbConn = createDbConnection(env.DATABASE_URL);
+    redis = createRedisService(env.REDIS_URL);
+
+    const jwtService = new JwtService(env);
+    const otpDispatcher = new MultiChannelOtpDispatcher(env);
+    const guards = createAuthGuards(jwtService);
+
+    registerAuthRoutes(app, {
+      db: dbConn.db,
+      redis,
+      env,
+      jwtService,
+      otpDispatcher,
+      guards
+    });
+
+    registerZoneRoutes(app, {
+      db: dbConn.db,
+      guards
+    });
+
+    app.addHook("onClose", async () => {
+      await Promise.allSettled([dbConn?.close(), redis?.close()]);
+    });
+  }
+
+  app.get("/health", async (_request, reply) => {
+    if (!connectInfra || !dbConn || !redis) {
+      return {
+        status: "ok",
+        service: "ryvv-api",
+        env: env.NODE_ENV,
+        infra: "detached",
+        timestamp: new Date().toISOString()
+      };
+    }
+
+    try {
+      await dbConn.db.execute(sql`SELECT 1`);
+      const redisOk = await redis.ping();
+      return {
+        status: redisOk ? "ok" : "degraded",
+        service: "ryvv-api",
+        env: env.NODE_ENV,
+        checks: { postgres: "ok", redis: redisOk ? "ok" : "error" },
+        timestamp: new Date().toISOString()
+      };
+    } catch {
+      return reply.code(503).send({
+        status: "degraded",
+        service: "ryvv-api",
+        checks: { postgres: "error" }
+      });
+    }
+  });
 
   app.get("/v1/meta", async () => ({
     name: "RYVV Mobility API",
-    version: "0.1.0",
+    version: "0.2.0",
     supportedServices: SERVICE_TYPES,
     supportedPricingModes: PRICING_MODES
   }));

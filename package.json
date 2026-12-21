@@ -16,7 +16,9 @@
     "clean": "turbo run clean",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
-    "infra:logs": "docker compose logs -f"
+    "infra:logs": "docker compose logs -f",
+    "db:migrate": "pnpm --filter @ryvv/db db:migrate",
+    "db:seed": "pnpm --filter @ryvv/db db:seed"
   },
   "devDependencies": {
     "turbo": "^2.3.3",

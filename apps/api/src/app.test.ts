@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 
-describe("RYVV API Bootstrap", () => {
-  const app = buildApp({ NODE_ENV: "test" });
+describe("RYVV API Bootstrap (Unit)", () => {
+  const app = buildApp({ envOverrides: { NODE_ENV: "test" }, connectInfra: false });
 
   afterAll(async () => {
     await app.close();
