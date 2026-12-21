@@ -1,27 +1,17 @@
 import Image from "next/image";
 import Link from "next/link";
-import {
-  ArrowRight,
-  Car,
-  Check,
-  Lock,
-  Package,
-  Plane,
-  Radio,
-  ShieldCheck,
-  Truck,
-  Wallet
-} from "lucide-react";
+import { ChevronRight, Radio } from "lucide-react";
 import { RYVV_BRAND } from "@ryvv/ui-tokens";
-import { FareEstimatorCard } from "@/components/FareEstimatorCard";
+import {
+  AirportIntercityIllustration,
+  CityRidesIllustration,
+  SafetyShieldIllustration
+} from "@/components/EditorialIllustrations";
+import { HeroExperience } from "@/components/HeroExperience";
+import { Reveal } from "@/components/Reveal";
 import { SiteHeader } from "@/components/SiteHeader";
-
-const PILLAR_ICONS = {
-  RIDE: Car,
-  DELIVERY: Package,
-  FLIGHTS: Plane,
-  LOGISTICS: Truck
-} as const;
+import { StoreBadges } from "@/components/StoreBadges";
+import { VelocityCutoutBand } from "@/components/VelocityCutoutBand";
 
 export default function HomePage() {
   return (
@@ -29,269 +19,285 @@ export default function HomePage() {
       <SiteHeader />
 
       <main>
-        {/* 1. HERO — Above-the-Fold Calibrated Asymmetric Split with Live Fare Estimator */}
-        <section className="ryvv-runway-bg border-b border-line-subtle lg:flex lg:min-h-[calc(100svh-4rem)] lg:items-center">
-          <div className="mx-auto grid w-full max-w-6xl items-center gap-8 px-4 py-8 sm:px-6 lg:grid-cols-12 lg:gap-10 lg:py-8">
-            <div className="lg:col-span-6">
-              <div className="inline-flex items-center gap-2 rounded-full border border-line-brand bg-tint px-3.5 py-1 text-xs font-semibold text-ink-accent">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                Launching in Lagos &amp; Abuja
-              </div>
+        {/* 1. HERO — Uber Connected Route Input + Bolt Interactive Peeking iPhone */}
+        <HeroExperience />
 
-              <h1 className="mt-4 font-display text-3xl font-extrabold tracking-tight text-ink-primary sm:text-4xl lg:text-[46px] lg:leading-[1.06]">
-                {RYVV_BRAND.heroHeadline}{" "}
-                <span className="bg-gradient-to-r from-[#0B4FD9] to-[#18A0FB] bg-clip-text text-transparent">
-                  {RYVV_BRAND.heroSubline}
-                </span>
-              </h1>
-
-              <p className="mt-4 max-w-xl text-sm leading-relaxed text-ink-secondary sm:text-base">
-                Everyday city rides built for Lagos and Abuja — with verified drivers, fair bidding
-                or upfront fares, 4-digit pickup PIN security, and zero card-hold headaches.
-              </p>
-
-              <div className="mt-6 flex flex-wrap items-center gap-3">
-                <a
-                  href="#download"
-                  className="ryvv-cta-gradient inline-flex min-h-[46px] items-center gap-2 rounded-full px-6 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                >
-                  <span>Get Started</span>
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </a>
-                <a
-                  href="#drive"
-                  className="inline-flex min-h-[46px] items-center rounded-full border border-line-strong bg-elevated px-6 text-sm font-semibold text-ink-primary transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
-                >
-                  Drive with RYVV
-                </a>
-              </div>
-
-              <dl className="mt-7 grid max-w-lg grid-cols-3 gap-4 border-t border-line-subtle pt-5">
-                <div>
-                  <dt className="text-xs font-medium text-ink-muted">Verification</dt>
-                  <dd className="mt-1 font-display text-sm font-bold text-ink-primary">
-                    State KYC Vetted
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs font-medium text-ink-muted">Payments</dt>
-                  <dd className="mt-1 font-display text-sm font-bold text-ink-primary">
-                    Cash &amp; Wallet
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs font-medium text-ink-muted">Safety</dt>
-                  <dd className="mt-1 font-display text-sm font-bold text-ink-primary">
-                    PIN + Live Share
-                  </dd>
-                </div>
-              </dl>
-            </div>
-
-            <div className="lg:col-span-6">
-              <FareEstimatorCard />
-            </div>
-          </div>
-        </section>
-
-        {/* 2. THE RYVV STANDARD — Three Concrete Engineering Guarantees */}
+        {/* 2. EDITORIAL SERVICE CARDS — inDrive-inspired Ink + Kinetic Blue Slash Artistry */}
         <section id="ride" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
-          <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-widest text-ink-accent">
-              RYVV Ride Standard
-            </p>
-            <h2 className="mt-2 font-display text-3xl font-extrabold tracking-tight text-ink-primary sm:text-4xl">
-              Engineered for real Nigerian roads.
-            </h2>
-            <p className="mt-3 text-base text-ink-secondary">
-              No surprise surges, no unverified drivers, and no stalled bank reversals when plans
-              change.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            <article className="rounded-card border border-line-subtle bg-surface p-6">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-input bg-tint text-ink-accent">
-                <Wallet className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <h3 className="mt-5 font-display text-lg font-bold text-ink-primary">
-                Fair Bidding &amp; Instant Refunds
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-                Propose your fare and compare live driver offers, or ride on guaranteed upfront
-                pricing. Pay cash or use RYVV Wallet with instant cancellation refunds.
-              </p>
-            </article>
-
-            <article className="rounded-card border border-line-subtle bg-surface p-6">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-input bg-tint text-ink-accent">
-                <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <h3 className="mt-5 font-display text-lg font-bold text-ink-primary">
-                Automated Regulatory Compliance
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-                Every driver submits verified ID, license, vehicle papers, and state permits.
-                Expired insurance or certifications automatically pause dispatch until renewed.
-              </p>
-            </article>
-
-            <article className="rounded-card border border-line-subtle bg-surface p-6">
-              <span className="inline-flex h-11 w-11 items-center justify-center rounded-input bg-tint text-ink-accent">
-                <Lock className="h-5 w-5" aria-hidden="true" />
-              </span>
-              <h3 className="mt-5 font-display text-lg font-bold text-ink-primary">
-                Pickup PIN, Live Share &amp; SOS
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-                Confirm your driver with a 4-digit pickup PIN, share your live route to WhatsApp in
-                one tap, and reach our 24/7 response team directly from the ride screen.
-              </p>
-            </article>
-          </div>
-        </section>
-
-        {/* 3. MULTI-SERVICE ECOSYSTEM — Ride Live; Delivery, Flights & Logistics Coming Soon */}
-        <section id="ecosystem" className="border-y border-line-subtle bg-surface py-16 lg:py-24">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <Reveal>
             <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
               <div className="max-w-xl">
-                <p className="text-xs font-semibold uppercase tracking-widest text-ink-accent">
-                  One Ecosystem
+                <p className="text-xs font-bold uppercase tracking-widest text-ink-accent">
+                  Built for Real Journeys
                 </p>
                 <h2 className="mt-2 font-display text-3xl font-extrabold tracking-tight text-ink-primary sm:text-4xl">
-                  More than just a ride.
+                  Your ride, your rules.
                 </h2>
               </div>
-              <p className="text-sm text-ink-muted">
-                Starting with RYVV Ride — expanding seamlessly inside the same account.
+              <p className="max-w-sm text-sm text-ink-muted">
+                Designed around how Lagos and Abuja actually move — fair negotiation, airport runs,
+                and uncompromising safety.
               </p>
             </div>
+          </Reveal>
 
-            <div className="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-              {RYVV_BRAND.modules.map((mod) => {
-                const Icon = PILLAR_ICONS[mod.key];
-                return (
-                  <div
-                    key={mod.key}
-                    className={`flex flex-col justify-between rounded-card border p-6 ${
-                      mod.live
-                        ? "border-brand-primary/40 bg-elevated shadow-sm"
-                        : "border-line-subtle bg-canvas/60"
-                    }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex h-10 w-10 items-center justify-center rounded-input ${
-                            mod.live
-                              ? "bg-brand-primary text-white"
-                              : "bg-surface text-ink-muted ring-1 ring-line-subtle"
-                          }`}
-                        >
-                          <Icon className="h-5 w-5" aria-hidden="true" />
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            mod.live
-                              ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                              : "bg-surface text-ink-muted ring-1 ring-line-subtle"
-                          }`}
-                        >
-                          {mod.live ? "Live Now" : "Coming Soon"}
-                        </span>
-                      </div>
+          <div className="mt-10 grid gap-6 lg:grid-cols-2">
+            {/* Editorial Card 1: City Rides */}
+            <Reveal delayMs={60}>
+              <article className="group flex h-full flex-col justify-between gap-6 rounded-container border border-line-subtle bg-surface p-6 transition-all hover:border-brand-primary/40 hover:shadow-xl hover:shadow-brand-primary/5 sm:flex-row sm:items-center sm:p-8">
+                <div className="flex justify-center transition-transform duration-500 group-hover:-translate-y-1">
+                  <CityRidesIllustration />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-display text-2xl font-extrabold tracking-tight text-ink-primary">
+                    City rides
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                    Fair-bid or upfront rides across Lekki, VI, Ikeja, Wuse II, and Maitama.
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm font-bold text-ink-primary">
+                    <li>
+                      <a
+                        href="#download"
+                        className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
+                      >
+                        For Passengers <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="#drive"
+                        className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
+                      >
+                        For Drivers <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="#drive"
+                        className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
+                      >
+                        For Fleet Owners <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+              </article>
+            </Reveal>
 
-                      <h3 className="mt-5 font-display text-base font-bold text-ink-primary">
-                        {mod.label}
-                      </h3>
-                      <p className="mt-1.5 text-sm text-ink-secondary">{mod.subtitle}</p>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            {/* Editorial Card 2: Airport & Executive */}
+            <Reveal delayMs={140}>
+              <article className="group flex h-full flex-col justify-between gap-6 rounded-container border border-line-subtle bg-surface p-6 transition-all hover:border-brand-primary/40 hover:shadow-xl hover:shadow-brand-primary/5 sm:flex-row sm:items-center sm:p-8">
+                <div className="flex justify-center transition-transform duration-500 group-hover:-translate-y-1">
+                  <AirportIntercityIllustration />
+                </div>
+                <div className="flex-1">
+                  <h3 className="font-display text-2xl font-extrabold tracking-tight text-ink-primary">
+                    Airport &amp; Executive
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+                    Reliable pickups from MMIA Lagos &amp; Nnamdi Azikiwe Airport with zero surge shocks.
+                  </p>
+                  <ul className="mt-5 space-y-2.5 text-sm font-bold text-ink-primary">
+                    <li>
+                      <a
+                        href="#download"
+                        className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
+                      >
+                        Book Airport Pickup <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </a>
+                    </li>
+                    <li>
+                      <a
+                        href="#ecosystem"
+                        className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
+                      >
+                        RYVV Flights (Coming Soon){" "}
+                        <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </a>
+                    </li>
+                  </ul>
+                </div>
+              </article>
+            </Reveal>
           </div>
+
+          {/* Wide Safety Feature Strip (Breaks the 2-column rhythm asymmetrically!) */}
+          <Reveal delayMs={180}>
+            <article className="group mt-6 flex flex-col items-center justify-between gap-6 rounded-container border border-line-subtle bg-elevated p-6 shadow-sm transition-all hover:border-brand-primary/40 sm:flex-row sm:p-8">
+              <div className="flex flex-col items-center gap-6 sm:flex-row">
+                <div className="transition-transform duration-500 group-hover:scale-105">
+                  <SafetyShieldIllustration />
+                </div>
+                <div className="max-w-lg text-center sm:text-left">
+                  <span className="inline-flex rounded-full bg-tint px-3 py-1 text-xs font-bold text-ink-accent">
+                    Safety Engineered In
+                  </span>
+                  <h3 className="mt-2.5 font-display text-2xl font-extrabold tracking-tight text-ink-primary">
+                    4-digit pickup PIN &amp; live WhatsApp route share.
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
+                    Every driver passes Lagos/Abuja document vetting with automated expiry checks.
+                    Share your live route with family in one tap — no app install needed.
+                  </p>
+                </div>
+              </div>
+
+              <Link
+                href="/track/demo-lagos-ride"
+                className="inline-flex min-h-[46px] shrink-0 items-center gap-2 rounded-full border border-line-strong bg-surface px-5 text-sm font-semibold text-ink-primary transition-colors hover:border-brand-primary hover:text-ink-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+              >
+                <Radio className="h-4 w-4 text-emerald-500" aria-hidden="true" />
+                <span>Preview Live Share</span>
+              </Link>
+            </article>
+          </Reveal>
         </section>
 
-        {/* 4. DRIVE WITH RYVV & DOWNLOAD — Midnight Runway Anchor Band */}
-        <section id="drive" className="mx-auto max-w-6xl px-4 py-16 sm:px-6 lg:py-24">
+        {/* 3. SCULPTURAL VELOCITY CUTOUT BAND + 3D TILTED SUPER-APP PHONE SHOWCASE */}
+        <VelocityCutoutBand />
+
+        {/* 4. MONUMENTAL WATERMARK MISSION SECTION (inDrive-inspired Sculptural Backdrop) */}
+        <section className="relative overflow-hidden py-20 lg:py-28">
+          {/* Oversized Sculptural Electric-Blue Velocity Emblem behind centered typography */}
+          <svg
+            viewBox="0 0 360 320"
+            fill="none"
+            className="pointer-events-none absolute left-1/2 top-1/2 h-[300px] w-[340px] -translate-x-1/2 -translate-y-1/2 opacity-20 dark:opacity-25 sm:h-[360px] sm:w-[400px]"
+            aria-hidden="true"
+          >
+            <path
+              d="M52 292 C78 176, 134 114, 246 108 C294 106, 316 74, 286 44 C252 12, 166 18, 108 32"
+              stroke="url(#ryvvBackdropGrad)"
+              strokeWidth="44"
+              strokeLinecap="round"
+            />
+            <path
+              d="M178 168 L284 292"
+              stroke="#18A0FB"
+              strokeWidth="44"
+              strokeLinecap="round"
+            />
+            <defs>
+              <linearGradient id="ryvvBackdropGrad" x1="52" y1="292" x2="300" y2="24" gradientUnits="userSpaceOnUse">
+                <stop stopColor="#0B4FD9" />
+                <stop offset="1" stopColor="#18A0FB" />
+              </linearGradient>
+            </defs>
+          </svg>
+
+          <Reveal className="relative mx-auto max-w-4xl px-4 text-center sm:px-6">
+            <span className="inline-flex rounded-full border border-line-subtle bg-surface px-4 py-1 text-xs font-bold text-ink-secondary">
+              Mission
+            </span>
+            <h2 className="mt-5 font-display text-3xl font-extrabold tracking-tight text-ink-primary sm:text-5xl lg:leading-[1.08]">
+              Driving a fairer, safer way for Nigerian cities to move.
+            </h2>
+            <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-ink-secondary sm:text-base">
+              Built from the ground up for transparency — lower driver commissions, instant-refund
+              internal wallets, and zero hidden card holds.
+            </p>
+
+            <dl className="mt-12 grid grid-cols-1 gap-8 sm:grid-cols-3">
+              <div>
+                <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-primary sm:text-5xl">
+                  15%
+                </dt>
+                <dd className="mt-1.5 text-sm font-medium text-ink-muted">
+                  Transparent driver commission
+                </dd>
+              </div>
+              <div>
+                <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-accent sm:text-5xl">
+                  1ms
+                </dt>
+                <dd className="mt-1.5 text-sm font-medium text-ink-muted">
+                  Instant RYVV Wallet cancel refunds
+                </dd>
+              </div>
+              <div>
+                <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-primary sm:text-5xl">
+                  24/7
+                </dt>
+                <dd className="mt-1.5 text-sm font-medium text-ink-muted">
+                  Live SOS &amp; regulatory compliance
+                </dd>
+              </div>
+            </dl>
+          </Reveal>
+        </section>
+
+        {/* 5. MIDNIGHT RUNWAY DOWNLOAD & DRIVER ANCHOR (Official Store Badges + Floating 3D Fleet) */}
+        <section id="drive" className="mx-auto max-w-6xl px-4 pb-20 sm:px-6 lg:pb-24">
           <div
             id="download"
-            className="relative overflow-hidden rounded-container bg-[#040814] px-6 py-12 text-white shadow-2xl sm:px-12 lg:py-16"
+            className="relative overflow-hidden rounded-[32px] bg-[#040814] px-6 py-12 text-white shadow-2xl sm:px-12 lg:py-16"
           >
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
                 backgroundImage:
-                  "radial-gradient(560px 360px at 0% 0%, rgba(11, 79, 217, 0.42), transparent 70%), radial-gradient(560px 360px at 100% 100%, rgba(24, 160, 251, 0.25), transparent 70%)"
+                  "radial-gradient(600px 380px at 0% 0%, rgba(11, 79, 217, 0.45), transparent 70%), radial-gradient(620px 380px at 100% 100%, rgba(24, 160, 251, 0.28), transparent 72%)"
               }}
             />
 
             <div className="relative grid items-center gap-10 lg:grid-cols-12">
               <div className="lg:col-span-7">
-                <p className="text-xs font-semibold uppercase tracking-widest text-[#38BDF8]">
-                  RYVV Rider &amp; RYVV Driver
-                </p>
-                <h2 className="mt-3 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                  Move smarter across Lagos &amp; Abuja.
-                </h2>
-                <p className="mt-4 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
-                  Two dedicated apps — a lightweight Rider app and a battery-friendly Driver app
-                  with transparent 15% commission and instant Paystack settlement.
-                </p>
-
-                <ul className="mt-6 grid gap-2.5 text-sm text-slate-200 sm:grid-cols-2">
-                  {[
-                    "WhatsApp, SMS & Email OTP sign-in",
-                    "Dedicated Driver app (night dark mode)",
-                    "Instant Paystack commission settlement",
-                    "Real-time WhatsApp trip tracking links"
-                  ].map((item) => (
-                    <li key={item} className="flex items-center gap-2">
-                      <Check className="h-4 w-4 shrink-0 text-[#38BDF8]" aria-hidden="true" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-
-                <div className="mt-8 flex flex-wrap gap-3">
-                  <a
-                    href="#ride"
-                    className="ryvv-cta-gradient inline-flex min-h-[48px] items-center gap-2 rounded-full px-6 text-sm font-semibold text-white transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#040814]"
-                  >
-                    <span>Download on iOS &amp; Android</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </a>
-                  <Link
-                    href="/track/demo-lagos-ride"
-                    className="inline-flex min-h-[48px] items-center gap-2 rounded-full border border-white/20 bg-white/5 px-6 text-sm font-semibold text-white transition-colors hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#38BDF8]"
-                  >
-                    <Radio className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                    <span>Preview Live Trip Share</span>
-                  </Link>
-                </div>
-              </div>
-
-              <div className="flex justify-center lg:col-span-5 lg:justify-end">
-                <div className="flex w-full max-w-xs flex-col items-center rounded-container border border-white/10 bg-[#0A1224]/90 p-7 text-center backdrop-blur">
-                  <div className="flex h-24 w-24 items-center justify-center rounded-card bg-white p-2.5 shadow-lg">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-card bg-white p-1.5 shadow-lg">
                     <Image
                       src="/ryvv-logo.png"
-                      alt="RYVV Official App Icon"
-                      width={88}
-                      height={88}
+                      alt="RYVV"
+                      width={40}
+                      height={40}
                       className="h-full w-full object-contain"
                     />
+                  </span>
+                  <div>
+                    <p className="font-display text-lg font-extrabold leading-none text-white">
+                      {RYVV_BRAND.name}
+                    </p>
+                    <p className="mt-1 text-xs font-medium text-[#38BDF8]">{RYVV_BRAND.tagline}</p>
                   </div>
-                  <p className="mt-4 font-display text-xl font-extrabold text-white">
-                    {RYVV_BRAND.name}
-                  </p>
-                  <p className="mt-1 text-xs font-medium text-[#38BDF8]">{RYVV_BRAND.tagline}</p>
-                  <p className="mt-4 text-xs text-slate-400">
-                    iOS App Store &amp; Google Play Store
-                  </p>
+                </div>
+
+                <h2 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
+                  Two dedicated apps. Zero compromises.
+                </h2>
+                <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
+                  Download <strong className="text-white">RYVV</strong> for riders or{" "}
+                  <strong className="text-white">RYVV Driver</strong> with night-ready Midnight
+                  Runway mode, WhatsApp OTP login, and instant Paystack commission settlement.
+                </p>
+
+                <StoreBadges className="mt-7" />
+              </div>
+
+              {/* Floating 3D Fleet Composition */}
+              <div className="relative flex items-center justify-center lg:col-span-5">
+                <div className="relative flex items-end justify-center gap-2">
+                  <div className="animate-ryvv-float w-48 sm:w-56">
+                    <Image
+                      src="/fleet/go.webp"
+                      alt="RYVV Go 3D Vehicle"
+                      width={360}
+                      height={259}
+                      className="h-auto w-full drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)]"
+                    />
+                  </div>
+                  <div
+                    className="animate-ryvv-float -ml-14 mb-8 w-40 sm:w-44"
+                    style={{ animationDelay: "1.2s" }}
+                  >
+                    <Image
+                      src="/fleet/executive.webp"
+                      alt="RYVV Executive 3D Vehicle"
+                      width={360}
+                      height={245}
+                      className="h-auto w-full drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)]"
+                    />
+                  </div>
                 </div>
               </div>
             </div>

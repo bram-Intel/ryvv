@@ -5,7 +5,7 @@
 :root {
   /* Velocity Daylight (Light Theme — synced with @ryvv/ui-tokens) */
   --ryvv-bg-canvas: #ffffff;
-  --ryvv-bg-surface: #f6f9fe;
+  --ryvv-bg-surface: #f4f7fc;
   --ryvv-bg-elevated: #ffffff;
   --ryvv-bg-subtle-tint: #ebf3ff;
   --ryvv-border-subtle: #e2eaf6;
@@ -26,10 +26,10 @@
   --ryvv-bg-canvas: #040814;
   --ryvv-bg-surface: #0a1224;
   --ryvv-bg-elevated: #101b33;
-  --ryvv-bg-subtle-tint: rgba(24, 160, 251, 0.1);
+  --ryvv-bg-subtle-tint: rgba(24, 160, 251, 0.12);
   --ryvv-border-subtle: rgba(148, 163, 184, 0.14);
   --ryvv-border-strong: rgba(148, 163, 184, 0.28);
-  --ryvv-border-brand: rgba(24, 160, 251, 0.35);
+  --ryvv-border-brand: rgba(24, 160, 251, 0.38);
   --ryvv-text-primary: #f8fafc;
   --ryvv-text-secondary: #cbd5e1;
   --ryvv-text-muted: #94a3b8;
@@ -49,6 +49,7 @@ body {
   color: var(--ryvv-text-primary);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 .ryvv-cta-gradient {
@@ -59,19 +60,143 @@ body {
   background: linear-gradient(135deg, #083eb0 0%, #0f8ce3 100%);
 }
 
-/* Restrained architectural corner glow echoing the RYVV onboarding aesthetic */
-.ryvv-runway-bg {
+.ryvv-hero-atmosphere {
   background-image:
-    radial-gradient(640px 420px at 0% 0%, rgba(24, 160, 251, 0.09), transparent 70%),
-    radial-gradient(680px 460px at 100% 100%, rgba(11, 79, 217, 0.08), transparent 70%);
+    radial-gradient(620px 380px at 0% 0%, rgba(24, 160, 251, 0.1), transparent 70%),
+    radial-gradient(680px 440px at 100% 95%, rgba(11, 79, 217, 0.12), transparent 72%);
 }
 
-.dark .ryvv-runway-bg {
+.dark .ryvv-hero-atmosphere {
   background-image:
-    radial-gradient(680px 420px at 0% 0%, rgba(11, 79, 217, 0.28), transparent 72%),
-    radial-gradient(720px 480px at 100% 100%, rgba(24, 160, 251, 0.16), transparent 72%);
+    radial-gradient(700px 420px at 0% 0%, rgba(11, 79, 217, 0.34), transparent 72%),
+    radial-gradient(720px 480px at 100% 100%, rgba(24, 160, 251, 0.22), transparent 72%);
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================================
+ * RYVV Custom GPU-Composited Velocity Animations (60fps, Zero Layout Shift)
+ * ============================================================================ */
+
+@keyframes ryvv-float {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0);
+  }
+}
+
+@keyframes ryvv-dash-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ryvv-radar-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.75;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+@keyframes ryvv-underline-draw {
+  from {
+    stroke-dashoffset: 220;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ryvv-peek-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 28px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-ryvv-float {
+  animation: ryvv-float 4.5s ease-in-out infinite;
+}
+
+.animate-ryvv-dash {
+  stroke-dasharray: 8 10;
+  animation: ryvv-dash-flow 1.4s linear infinite;
+}
+
+.animate-ryvv-radar {
+  animation: ryvv-radar-ring 2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.animate-ryvv-underline {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: ryvv-underline-draw 0.9s cubic-bezier(0.22, 1, 0.36, 1) 0.2s forwards;
+}
+
+.animate-ryvv-peek {
+  animation: ryvv-peek-rise 0.75s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Bolt-inspired 3D Perspective Phone Showcase */
+.ryvv-perspective-stage {
+  perspective: 1400px;
+}
+
+.ryvv-3d-phone {
+  transform: rotateX(34deg) rotateZ(-2deg) scale(0.97);
+  transform-origin: center top;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.65s ease;
+  will-change: transform;
+}
+
+.ryvv-3d-phone:hover {
+  transform: rotateX(12deg) rotateZ(0deg) scale(1);
+}
+
+/* Scroll Reveal */
+.ryvv-reveal {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0);
+  transition: opacity 0.6s cubic-bezier(0.22, 1, 0.36, 1), transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ryvv-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ryvv-float,
+  .animate-ryvv-dash,
+  .animate-ryvv-radar,
+  .animate-ryvv-underline,
+  .animate-ryvv-peek {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+  .ryvv-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .ryvv-3d-phone {
+    transform: none !important;
+  }
 }
