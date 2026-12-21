@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 :root {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
   /* Velocity Daylight (Light Theme — synced with @ryvv/ui-tokens) */
   --ryvv-bg-canvas: #ffffff;
   --ryvv-bg-surface: #f4f7fc;
