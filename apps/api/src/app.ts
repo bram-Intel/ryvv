@@ -12,6 +12,9 @@ import { createAuthGuards } from "./modules/identity/auth-guard.js";
 import { registerAuthRoutes } from "./modules/identity/auth-routes.js";
 import { JwtService } from "./modules/identity/jwt.js";
 import { MultiChannelOtpDispatcher } from "./modules/identity/otp-providers.js";
+import { createRealtimeGateway, type RealtimeGateway } from "./modules/realtime/socket-gateway.js";
+import { registerTripRoutes } from "./modules/rides/trip-routes.js";
+import { TripService } from "./modules/rides/trip-service.js";
 import { registerZoneRoutes } from "./modules/zones/zone-routes.js";
 
 export interface BuildAppOptions {
@@ -38,6 +41,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   let dbConn: DbConnection | null = null;
   let redis: RedisService | null = null;
+  let realtime: RealtimeGateway | null = null;
 
   if (connectInfra) {
     dbConn = createDbConnection(env.DATABASE_URL);
@@ -48,6 +52,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const guards = createAuthGuards(jwtService);
     const geoService = new GeoMatchingService(redis.client);
     const storageService = new R2StorageService(env);
+
+    realtime = createRealtimeGateway({
+      httpServer: app.server,
+      redis: redis.client,
+      db: dbConn.db,
+      jwtService,
+      geoService,
+      corsOrigin: env.CORS_ORIGIN
+    });
+
+    const tripService = new TripService(dbConn.db, redis.client, geoService, realtime);
 
     registerAuthRoutes(app, {
       db: dbConn.db,
@@ -70,8 +85,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       guards
     });
 
+    registerTripRoutes(app, {
+      tripService,
+      guards
+    });
+
     app.addHook("onClose", async () => {
-      await Promise.allSettled([dbConn?.close(), redis?.close()]);
+      await Promise.allSettled([realtime?.close(), dbConn?.close(), redis?.close()]);
     });
   }
 
@@ -107,7 +127,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get("/v1/meta", async () => ({
     name: "RYVV Mobility API",
-    version: "0.3.0",
+    version: "0.4.0",
     supportedServices: SERVICE_TYPES,
     supportedPricingModes: PRICING_MODES
   }));

@@ -67,9 +67,12 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       });
     }
 
-    // 1. Per-target cooldown (max 1 OTP per 30s in dev/test, 60s in prod) + hourly cap (5/hr)
+    // 1. Per-IP & per-target hourly rate limits (strict in dev/prod; relaxed in automated test runs)
     const ip = request.ip ?? "unknown";
-    const ipLimit = await redis.checkRateLimit(`otp:ip:${ip}`, 20, 3600);
+    const ipMaxPerHour = env.NODE_ENV === "test" ? 1_000 : 20;
+    const targetMaxPerHour = env.NODE_ENV === "test" ? 500 : 5;
+
+    const ipLimit = await redis.checkRateLimit(`otp:ip:${ip}`, ipMaxPerHour, 3600);
     if (!ipLimit.allowed) {
       return reply.code(429).send({
         error: {
@@ -80,7 +83,11 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       });
     }
 
-    const targetHourly = await redis.checkRateLimit(`otp:target:hr:${normalizedTarget}`, 5, 3600);
+    const targetHourly = await redis.checkRateLimit(
+      `otp:target:hr:${normalizedTarget}`,
+      targetMaxPerHour,
+      3600
+    );
     if (!targetHourly.allowed) {
       return reply.code(429).send({
         error: {

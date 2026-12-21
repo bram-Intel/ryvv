@@ -1,0 +1,1074 @@
+import crypto from "node:crypto";
+import {
+  and,
+  desc,
+  driverProfiles,
+  eq,
+  inArray,
+  incidents,
+  serviceZones,
+  sql,
+  tripEvents,
+  tripOffers,
+  trips,
+  users,
+  vehicleCategories,
+  vehicles,
+  type RyvvDatabase
+} from "@ryvv/db";
+import {
+  ACTIVE_TRIP_STATES,
+  assertTripTransition,
+  calculateFareEstimate,
+  computeSettlementSplit,
+  getInitialMatchingStatus,
+  haversineDistanceMeters,
+  validateBidProposal,
+  type AcceptTripOfferInput,
+  type CreateTripRequestInput,
+  type ResolvedTripPricingMode,
+  type SubmitDriverOfferInput,
+  type TripStatus,
+  type UserRole,
+  type ZonePricingRule
+} from "@ryvv/shared";
+import type { Redis } from "ioredis";
+import { LockAcquisitionError, withDistributedLock } from "../../lib/locks.js";
+import { recordAuditLog } from "../audit/audit-service.js";
+import type { GeoMatchingService } from "../geo/geo-service.js";
+import type { RealtimeGateway } from "../realtime/socket-gateway.js";
+
+export class TripDomainError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    public readonly code: string,
+    message: string,
+    public readonly details?: Record<string, unknown>
+  ) {
+    super(message);
+    this.name = "TripDomainError";
+  }
+}
+
+const OFFER_TTL_SECONDS = 60;
+const REQUEST_EXPIRY_SECONDS = 180;
+const EXPANDING_RADII_METERS = [3_000, 6_000, 10_000] as const;
+
+function buildPricingRule(
+  category: typeof vehicleCategories.$inferSelect,
+  zone: { stateLevyKobo: number }
+): ZonePricingRule {
+  return {
+    baseFareKobo: category.baseFareKobo,
+    perKmKobo: category.perKmKobo,
+    perMinuteKobo: category.perMinuteKobo,
+    minFareKobo: category.minFareKobo,
+    commissionBps: category.commissionBps,
+    stateLevyKobo: zone.stateLevyKobo,
+    surgeBps: category.surgeBps,
+    minBidRatioBps: category.minBidRatioBps
+  };
+}
+
+function resolveEffectivePricingMode(
+  zoneMode: "FIXED" | "BIDDING" | "HYBRID",
+  categoryOverride: ResolvedTripPricingMode | null
+): ResolvedTripPricingMode {
+  if (categoryOverride) return categoryOverride;
+  if (zoneMode === "BIDDING") return "BIDDING";
+  return "FIXED";
+}
+
+/**
+ * Estimates road distance & Lagos/Abuja traffic-aware duration locally before optional Google Routes call.
+ */
+function estimateRouteMetrics(
+  pickup: { lat: number; lng: number },
+  dropoff: { lat: number; lng: number },
+  zoneSlug: string
+): { distanceMeters: number; durationSeconds: number } {
+  const straightMeters = haversineDistanceMeters(pickup, dropoff);
+  const roadMeters = Math.max(500, Math.round(straightMeters * 1.28));
+  // Traffic-aware urban baseline: Lagos ~24 km/h (6.67 m/s), Abuja ~38 km/h (10.55 m/s)
+  const avgSpeedMps = zoneSlug === "lagos" ? 6.67 : 10.55;
+  const durationSeconds = Math.max(180, Math.round(roadMeters / avgSpeedMps));
+  return { distanceMeters: roadMeters, durationSeconds };
+}
+
+export class TripService {
+  constructor(
+    private readonly db: RyvvDatabase,
+    private readonly redis: Redis,
+    private readonly geoService: GeoMatchingService,
+    private readonly realtime: RealtimeGateway
+  ) {}
+
+  private async resolveZoneByPoint(lat: number, lng: number) {
+    const [zone] = await this.db
+      .select()
+      .from(serviceZones)
+      .where(
+        and(
+          eq(serviceZones.isActive, true),
+          sql`ST_Contains(${serviceZones.boundaryGeom}, ST_SetSRID(ST_MakePoint(${lng}, ${lat}), 4326))`
+        )
+      )
+      .limit(1);
+
+    if (!zone) {
+      throw new TripDomainError(
+        404,
+        "OUTSIDE_SERVICE_AREA",
+        "Pickup location is outside RYVV service zones."
+      );
+    }
+    return zone;
+  }
+
+  private async dispatchToNearbyDrivers(params: {
+    trip: typeof trips.$inferSelect;
+    excludeDriverIds?: ReadonlySet<string>;
+  }): Promise<string[]> {
+    const { trip, excludeDriverIds } = params;
+    let matched: Array<{ driverId: string }> = [];
+
+    for (const radiusMeters of EXPANDING_RADII_METERS) {
+      matched = await this.geoService.findTopNearbyDrivers({
+        zoneId: trip.zoneId,
+        categoryId: trip.categoryId,
+        lat: trip.pickupLat,
+        lng: trip.pickupLng,
+        radiusMeters,
+        topK: 10,
+        excludeDriverIds
+      });
+      if (matched.length > 0) break;
+    }
+
+    const expiresAtIso = new Date(Date.now() + REQUEST_EXPIRY_SECONDS * 1_000).toISOString();
+    for (const candidate of matched) {
+      this.realtime.emitDriverTripRequest(candidate.driverId, {
+        tripId: trip.id,
+        pricingMode: trip.pricingMode,
+        pickupAddress: trip.pickupAddress,
+        dropoffAddress: trip.dropoffAddress,
+        pickup: { lat: trip.pickupLat, lng: trip.pickupLng },
+        dropoff: { lat: trip.dropoffLat, lng: trip.dropoffLng },
+        proposedFareKobo: trip.proposedFareKobo,
+        distanceMeters: trip.estimatedDistanceM,
+        expiresAtIso
+      });
+    }
+
+    return matched.map((m) => m.driverId);
+  }
+
+  /** Estimates fares for all active vehicle categories in pickup's service zone */
+  async estimateFares(input: {
+    pickup: { lat: number; lng: number };
+    dropoff: { lat: number; lng: number };
+  }) {
+    const zone = await this.resolveZoneByPoint(input.pickup.lat, input.pickup.lng);
+    const { distanceMeters, durationSeconds } = estimateRouteMetrics(
+      input.pickup,
+      input.dropoff,
+      zone.slug
+    );
+
+    const categories = await this.db
+      .select()
+      .from(vehicleCategories)
+      .where(and(eq(vehicleCategories.zoneId, zone.id), eq(vehicleCategories.isActive, true)));
+
+    return {
+      zone: {
+        id: zone.id,
+        slug: zone.slug,
+        name: zone.name,
+        pricingMode: zone.pricingMode,
+        stateLevyKobo: zone.stateLevyKobo
+      },
+      route: { distanceMeters, durationSeconds },
+      estimates: categories.map((cat) => {
+        const rule = buildPricingRule(cat, zone);
+        const breakdown = calculateFareEstimate({ distanceMeters, durationSeconds, rule });
+        const effectivePricingMode = resolveEffectivePricingMode(
+          zone.pricingMode,
+          cat.pricingModeOverride
+        );
+        const bidFloor = validateBidProposal(breakdown.totalFareKobo, breakdown.totalFareKobo, rule);
+
+        return {
+          categoryId: cat.id,
+          code: cat.code,
+          name: cat.name,
+          seatCapacity: cat.seatCapacity,
+          pricingMode: effectivePricingMode,
+          recommendedFareKobo: breakdown.totalFareKobo,
+          minBidFareKobo: bidFloor.minAllowedKobo,
+          breakdown
+        };
+      })
+    };
+  }
+
+  /** Idempotent Trip Creation supporting both FIXED (Bolt/Uber) and BIDDING (inDrive) modes */
+  async createTrip(riderId: string, input: CreateTripRequestInput) {
+    // Idempotency replay protection (essential for flaky mobile networks)
+    const [existing] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.idempotencyKey, input.idempotencyKey))
+      .limit(1);
+
+    if (existing) {
+      if (existing.riderId !== riderId) {
+        throw new TripDomainError(409, "IDEMPOTENCY_CONFLICT", "Idempotency key already used.");
+      }
+      return { trip: existing, idempotentReplay: true, dispatchedDriverIds: [] as string[] };
+    }
+
+    const zone = await this.resolveZoneByPoint(input.pickup.lat, input.pickup.lng);
+    const [category] = await this.db
+      .select()
+      .from(vehicleCategories)
+      .where(
+        and(
+          eq(vehicleCategories.id, input.vehicleCategoryId),
+          eq(vehicleCategories.zoneId, zone.id),
+          eq(vehicleCategories.isActive, true)
+        )
+      )
+      .limit(1);
+
+    if (!category) {
+      throw new TripDomainError(
+        404,
+        "CATEGORY_NOT_FOUND",
+        "Selected vehicle category is not available in this service zone."
+      );
+    }
+
+    const effectivePricingMode = resolveEffectivePricingMode(
+      zone.pricingMode,
+      category.pricingModeOverride
+    );
+    const { distanceMeters, durationSeconds } = estimateRouteMetrics(
+      input.pickup,
+      input.dropoff,
+      zone.slug
+    );
+    const rule = buildPricingRule(category, zone);
+    const estimate = calculateFareEstimate({ distanceMeters, durationSeconds, rule });
+
+    let proposedFareKobo = estimate.totalFareKobo;
+    if (effectivePricingMode === "BIDDING") {
+      if (input.proposedFareKobo !== undefined) {
+        const bidCheck = validateBidProposal(
+          input.proposedFareKobo,
+          estimate.totalFareKobo,
+          rule
+        );
+        if (!bidCheck.valid) {
+          throw new TripDomainError(400, "INVALID_BID_FLOOR", bidCheck.reason ?? "Bid too low.", {
+            minAllowedKobo: bidCheck.minAllowedKobo,
+            recommendedKobo: bidCheck.recommendedKobo
+          });
+        }
+        proposedFareKobo = input.proposedFareKobo;
+      }
+    }
+
+    const nextStatus = getInitialMatchingStatus(effectivePricingMode);
+    assertTripTransition("REQUESTED", nextStatus);
+
+    const pickupPin = String(crypto.randomInt(1000, 10_000));
+
+    const [created] = await this.db
+      .insert(trips)
+      .values({
+        idempotencyKey: input.idempotencyKey,
+        serviceType: input.serviceType,
+        zoneId: zone.id,
+        categoryId: category.id,
+        riderId,
+        status: nextStatus,
+        version: 1,
+        pricingMode: effectivePricingMode,
+        paymentMethod: input.paymentMethod,
+        pickupLat: input.pickup.lat,
+        pickupLng: input.pickup.lng,
+        pickupAddress: input.pickup.address,
+        dropoffLat: input.dropoff.lat,
+        dropoffLng: input.dropoff.lng,
+        dropoffAddress: input.dropoff.address,
+        estimatedDistanceM: distanceMeters,
+        estimatedDurationS: durationSeconds,
+        recommendedFareKobo: estimate.totalFareKobo,
+        proposedFareKobo,
+        pickupPin,
+        notes: input.notes ?? null
+      })
+      .returning();
+
+    await this.db.insert(tripEvents).values([
+      {
+        tripId: created!.id,
+        fromStatus: null,
+        toStatus: "REQUESTED",
+        actorUserId: riderId,
+        actorRole: "RIDER"
+      },
+      {
+        tripId: created!.id,
+        fromStatus: "REQUESTED",
+        toStatus: nextStatus,
+        actorUserId: riderId,
+        actorRole: "RIDER",
+        metadata: { pricingMode: effectivePricingMode, proposedFareKobo }
+      }
+    ]);
+
+    const dispatchedDriverIds = await this.dispatchToNearbyDrivers({ trip: created! });
+
+    this.realtime.emitTripStateUpdate(created!.id, riderId, null, {
+      tripId: created!.id,
+      status: created!.status,
+      version: created!.version,
+      pricingMode: created!.pricingMode,
+      agreedFareKobo: created!.agreedFareKobo,
+      driverId: null,
+      pickupPin: created!.pickupPin ?? undefined,
+      updatedAtIso: created!.updatedAt.toISOString()
+    });
+
+    return { trip: created!, idempotentReplay: false, dispatchedDriverIds };
+  }
+
+  /** inDrive Mode: Approved online driver submits an offer/counter-offer on a BIDDING_OPEN trip */
+  async submitDriverOffer(driverUserId: string, input: SubmitDriverOfferInput) {
+    const [existingOffer] = await this.db
+      .select()
+      .from(tripOffers)
+      .where(eq(tripOffers.idempotencyKey, input.idempotencyKey))
+      .limit(1);
+    if (existingOffer) {
+      return { offer: existingOffer, idempotentReplay: true };
+    }
+
+    const [driver] = await this.db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, driverUserId))
+      .limit(1);
+
+    if (!driver || driver.status !== "APPROVED" || !driver.isOnline) {
+      throw new TripDomainError(
+        403,
+        "DRIVER_NOT_ELIGIBLE",
+        "Driver must be approved and online to submit offers."
+      );
+    }
+
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.id, input.tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+    if (trip.pricingMode !== "BIDDING" || trip.status !== "BIDDING_OPEN") {
+      throw new TripDomainError(
+        409,
+        "BIDDING_NOT_OPEN",
+        "This trip is not accepting driver fare offers."
+      );
+    }
+
+    const [category] = await this.db
+      .select()
+      .from(vehicleCategories)
+      .where(eq(vehicleCategories.id, trip.categoryId))
+      .limit(1);
+
+    const floorCheck = validateBidProposal(input.offeredFareKobo, trip.recommendedFareKobo, {
+      minFareKobo: category?.minFareKobo ?? 100_000,
+      minBidRatioBps: category?.minBidRatioBps ?? 7_500
+    });
+    if (!floorCheck.valid) {
+      throw new TripDomainError(400, "INVALID_OFFER_AMOUNT", floorCheck.reason ?? "Offer too low.");
+    }
+
+    const expiresAt = new Date(Date.now() + OFFER_TTL_SECONDS * 1_000);
+    const [offer] = await this.db
+      .insert(tripOffers)
+      .values({
+        idempotencyKey: input.idempotencyKey,
+        tripId: trip.id,
+        driverId: driver.id,
+        offeredFareKobo: input.offeredFareKobo,
+        etaSeconds: input.etaSeconds,
+        status: "PENDING",
+        expiresAt
+      })
+      .returning();
+
+    const [driverUser] = await this.db
+      .select({ fullName: users.fullName })
+      .from(users)
+      .where(eq(users.id, driverUserId))
+      .limit(1);
+    const [veh] = await this.db
+      .select()
+      .from(vehicles)
+      .where(and(eq(vehicles.driverId, driver.id), eq(vehicles.isPrimary, true)))
+      .limit(1);
+
+    this.realtime.emitTripOfferReceived(trip.riderId, {
+      offerId: offer!.id,
+      tripId: trip.id,
+      driverId: driver.id,
+      driverName: driverUser?.fullName ?? "RYVV Driver",
+      driverRating: Number(driver.ratingAvg),
+      vehicleSummary: veh ? `${veh.color} ${veh.make} ${veh.model} (${veh.plateNumber})` : "RYVV Car",
+      offeredFareKobo: offer!.offeredFareKobo,
+      etaSeconds: offer!.etaSeconds,
+      status: offer!.status,
+      expiresAtIso: offer!.expiresAt.toISOString()
+    });
+
+    return { offer: offer!, idempotentReplay: false };
+  }
+
+  /**
+   * inDrive Mode: Rider accepts a driver's offer atomically (Redis Lock + Postgres Optimistic Lock).
+   */
+  async acceptTripOffer(riderId: string, input: AcceptTripOfferInput) {
+    try {
+      return await withDistributedLock(this.redis, `trip:${input.tripId}`, 5_000, async () => {
+        const [trip] = await this.db
+          .select()
+          .from(trips)
+          .where(eq(trips.id, input.tripId))
+          .limit(1);
+
+        if (!trip || trip.riderId !== riderId) {
+          throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        }
+        if (trip.status !== "BIDDING_OPEN") {
+          throw new TripDomainError(
+            409,
+            "TRIP_ALREADY_ASSIGNED",
+            "Trip is no longer open for bidding."
+          );
+        }
+
+        const [offer] = await this.db
+          .select()
+          .from(tripOffers)
+          .where(and(eq(tripOffers.id, input.offerId), eq(tripOffers.tripId, trip.id)))
+          .limit(1);
+
+        if (!offer || offer.status !== "PENDING") {
+          throw new TripDomainError(409, "OFFER_UNAVAILABLE", "Offer is no longer available.");
+        }
+        if (offer.expiresAt.getTime() < Date.now()) {
+          await this.db
+            .update(tripOffers)
+            .set({ status: "EXPIRED", updatedAt: new Date() })
+            .where(eq(tripOffers.id, offer.id));
+          throw new TripDomainError(410, "OFFER_EXPIRED", "This driver offer has expired.");
+        }
+
+        const [zone] = await this.db
+          .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+          .from(serviceZones)
+          .where(eq(serviceZones.id, trip.zoneId))
+          .limit(1);
+        const [category] = await this.db
+          .select({ commissionBps: vehicleCategories.commissionBps })
+          .from(vehicleCategories)
+          .where(eq(vehicleCategories.id, trip.categoryId))
+          .limit(1);
+
+        const split = computeSettlementSplit(
+          offer.offeredFareKobo,
+          category?.commissionBps ?? 1_500,
+          zone?.stateLevyKobo ?? 0
+        );
+
+        assertTripTransition(trip.status, "ACCEPTED");
+        const now = new Date();
+
+        const [updatedTrip] = await this.db
+          .update(trips)
+          .set({
+            status: "ACCEPTED",
+            driverId: offer.driverId,
+            agreedFareKobo: offer.offeredFareKobo,
+            platformCommissionKobo: split.platformCommissionKobo,
+            stateLevyKobo: split.stateLevyKobo,
+            driverNetKobo: split.driverNetKobo,
+            acceptedAt: now,
+            version: trip.version + 1,
+            updatedAt: now
+          })
+          .where(
+            and(
+              eq(trips.id, trip.id),
+              eq(trips.status, "BIDDING_OPEN"),
+              eq(trips.version, trip.version)
+            )
+          )
+          .returning();
+
+        if (!updatedTrip) {
+          throw new TripDomainError(
+            409,
+            "TRIP_CONCURRENCY_CONFLICT",
+            "Trip state changed concurrently."
+          );
+        }
+
+        // Accept winning offer, reject all competing offers
+        await this.db
+          .update(tripOffers)
+          .set({ status: "ACCEPTED", updatedAt: now })
+          .where(eq(tripOffers.id, offer.id));
+
+        await this.db
+          .update(tripOffers)
+          .set({ status: "REJECTED", updatedAt: now })
+          .where(
+            and(
+              eq(tripOffers.tripId, trip.id),
+              eq(tripOffers.status, "PENDING"),
+              sql`${tripOffers.id} <> ${offer.id}`
+            )
+          );
+
+        await this.db.insert(tripEvents).values({
+          tripId: trip.id,
+          fromStatus: "BIDDING_OPEN",
+          toStatus: "ACCEPTED",
+          actorUserId: riderId,
+          actorRole: "RIDER",
+          metadata: { offerId: offer.id, driverId: offer.driverId, agreedFareKobo: offer.offeredFareKobo }
+        });
+
+        await this.geoService.setDriverBusy(offer.driverId, true);
+
+        const [driverRow] = await this.db
+          .select({ userId: driverProfiles.userId })
+          .from(driverProfiles)
+          .where(eq(driverProfiles.id, offer.driverId))
+          .limit(1);
+
+        this.realtime.emitTripStateUpdate(updatedTrip.id, riderId, driverRow?.userId ?? null, {
+          tripId: updatedTrip.id,
+          status: updatedTrip.status,
+          version: updatedTrip.version,
+          pricingMode: updatedTrip.pricingMode,
+          agreedFareKobo: updatedTrip.agreedFareKobo,
+          driverId: updatedTrip.driverId,
+          pickupPin: updatedTrip.pickupPin ?? undefined,
+          updatedAtIso: updatedTrip.updatedAt.toISOString()
+        });
+
+        return { trip: updatedTrip };
+      });
+    } catch (err) {
+      if (err instanceof LockAcquisitionError) {
+        throw new TripDomainError(409, "TRIP_ALREADY_ASSIGNED", "Trip is currently being assigned.");
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * FIXED Mode: Driver accepts dispatched ride atomically.
+   * Redis Lock + Postgres Optimistic Version Check guarantees exactly 1 winner under concurrent clicks.
+   */
+  async acceptFixedTrip(driverUserId: string, tripId: string) {
+    const [driver] = await this.db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, driverUserId))
+      .limit(1);
+
+    if (!driver || driver.status !== "APPROVED" || !driver.isOnline) {
+      throw new TripDomainError(
+        403,
+        "DRIVER_NOT_ELIGIBLE",
+        "Driver must be approved and online to accept trips."
+      );
+    }
+
+    try {
+      return await withDistributedLock(this.redis, `trip:${tripId}`, 5_000, async () => {
+        const [trip] = await this.db
+          .select()
+          .from(trips)
+          .where(eq(trips.id, tripId))
+          .limit(1);
+
+        if (!trip) {
+          throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+        }
+        if (trip.pricingMode !== "FIXED" || trip.status !== "DISPATCHING") {
+          throw new TripDomainError(
+            409,
+            "TRIP_ALREADY_ASSIGNED",
+            "Trip is already assigned or not in FIXED dispatching mode."
+          );
+        }
+
+        const [zone] = await this.db
+          .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+          .from(serviceZones)
+          .where(eq(serviceZones.id, trip.zoneId))
+          .limit(1);
+        const [category] = await this.db
+          .select({ commissionBps: vehicleCategories.commissionBps })
+          .from(vehicleCategories)
+          .where(eq(vehicleCategories.id, trip.categoryId))
+          .limit(1);
+
+        const agreedFareKobo = trip.proposedFareKobo;
+        const split = computeSettlementSplit(
+          agreedFareKobo,
+          category?.commissionBps ?? 1_500,
+          zone?.stateLevyKobo ?? 0
+        );
+
+        assertTripTransition(trip.status, "ACCEPTED");
+        const now = new Date();
+
+        const [updatedTrip] = await this.db
+          .update(trips)
+          .set({
+            status: "ACCEPTED",
+            driverId: driver.id,
+            agreedFareKobo,
+            platformCommissionKobo: split.platformCommissionKobo,
+            stateLevyKobo: split.stateLevyKobo,
+            driverNetKobo: split.driverNetKobo,
+            acceptedAt: now,
+            version: trip.version + 1,
+            updatedAt: now
+          })
+          .where(
+            and(
+              eq(trips.id, trip.id),
+              eq(trips.status, "DISPATCHING"),
+              eq(trips.version, trip.version)
+            )
+          )
+          .returning();
+
+        if (!updatedTrip) {
+          throw new TripDomainError(
+            409,
+            "TRIP_ALREADY_ASSIGNED",
+            "Trip was just accepted by another driver."
+          );
+        }
+
+        await this.db.insert(tripEvents).values({
+          tripId: trip.id,
+          fromStatus: "DISPATCHING",
+          toStatus: "ACCEPTED",
+          actorUserId: driverUserId,
+          actorRole: "DRIVER",
+          metadata: { driverId: driver.id, agreedFareKobo }
+        });
+
+        await this.geoService.setDriverBusy(driver.id, true);
+
+        this.realtime.emitTripStateUpdate(updatedTrip.id, updatedTrip.riderId, driverUserId, {
+          tripId: updatedTrip.id,
+          status: updatedTrip.status,
+          version: updatedTrip.version,
+          pricingMode: updatedTrip.pricingMode,
+          agreedFareKobo: updatedTrip.agreedFareKobo,
+          driverId: updatedTrip.driverId,
+          pickupPin: updatedTrip.pickupPin ?? undefined,
+          updatedAtIso: updatedTrip.updatedAt.toISOString()
+        });
+
+        return { trip: updatedTrip };
+      });
+    } catch (err) {
+      if (err instanceof LockAcquisitionError) {
+        throw new TripDomainError(
+          409,
+          "TRIP_ALREADY_ASSIGNED",
+          "Trip is currently being claimed by another driver."
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** Transitions ACCEPTED -> DRIVER_ARRIVED */
+  async markDriverArrived(driverUserId: string, tripId: string) {
+    return this.transitionAssignedDriverTrip(driverUserId, tripId, "DRIVER_ARRIVED");
+  }
+
+  /** Transitions DRIVER_ARRIVED -> IN_PROGRESS (validates optional 4-digit pickup PIN) */
+  async startTrip(driverUserId: string, tripId: string, pickupPin?: string) {
+    return this.transitionAssignedDriverTrip(driverUserId, tripId, "IN_PROGRESS", { pickupPin });
+  }
+
+  /** Transitions IN_PROGRESS -> COMPLETED, releases driver busy flag & increments trip count */
+  async completeTrip(driverUserId: string, tripId: string) {
+    return this.transitionAssignedDriverTrip(driverUserId, tripId, "COMPLETED");
+  }
+
+  private async transitionAssignedDriverTrip(
+    driverUserId: string,
+    tripId: string,
+    targetStatus: "DRIVER_ARRIVED" | "IN_PROGRESS" | "COMPLETED",
+    extra?: { pickupPin?: string }
+  ) {
+    const [driver] = await this.db
+      .select()
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, driverUserId))
+      .limit(1);
+
+    if (!driver) {
+      throw new TripDomainError(404, "DRIVER_NOT_FOUND", "Driver profile not found.");
+    }
+
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(and(eq(trips.id, tripId), eq(trips.driverId, driver.id)))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Assigned trip not found.");
+    }
+
+    try {
+      assertTripTransition(trip.status, targetStatus);
+    } catch {
+      throw new TripDomainError(
+        409,
+        "INVALID_TRIP_TRANSITION",
+        `Cannot transition trip from ${trip.status} to ${targetStatus}.`
+      );
+    }
+
+    if (targetStatus === "IN_PROGRESS" && extra?.pickupPin && trip.pickupPin) {
+      if (extra.pickupPin !== trip.pickupPin) {
+        throw new TripDomainError(400, "INVALID_PICKUP_PIN", "Incorrect 4-digit pickup PIN.");
+      }
+    }
+
+    const now = new Date();
+    const patch: Partial<typeof trips.$inferInsert> = {
+      status: targetStatus,
+      version: trip.version + 1,
+      updatedAt: now
+    };
+    if (targetStatus === "DRIVER_ARRIVED") patch.arrivedAt = now;
+    if (targetStatus === "IN_PROGRESS") patch.startedAt = now;
+    if (targetStatus === "COMPLETED") {
+      patch.completedAt = now;
+      patch.finalFareKobo = trip.agreedFareKobo ?? trip.proposedFareKobo;
+    }
+
+    const [updated] = await this.db
+      .update(trips)
+      .set(patch)
+      .where(and(eq(trips.id, trip.id), eq(trips.version, trip.version)))
+      .returning();
+
+    if (!updated) {
+      throw new TripDomainError(409, "TRIP_CONCURRENCY_CONFLICT", "Trip changed concurrently.");
+    }
+
+    await this.db.insert(tripEvents).values({
+      tripId: trip.id,
+      fromStatus: trip.status,
+      toStatus: targetStatus,
+      actorUserId: driverUserId,
+      actorRole: "DRIVER"
+    });
+
+    if (targetStatus === "COMPLETED") {
+      await this.geoService.setDriverBusy(driver.id, false);
+      await this.db
+        .update(driverProfiles)
+        .set({
+          completedTripsCount: driver.completedTripsCount + 1,
+          updatedAt: now
+        })
+        .where(eq(driverProfiles.id, driver.id));
+    }
+
+    this.realtime.emitTripStateUpdate(updated.id, updated.riderId, driverUserId, {
+      tripId: updated.id,
+      status: updated.status,
+      version: updated.version,
+      pricingMode: updated.pricingMode,
+      agreedFareKobo: updated.agreedFareKobo,
+      driverId: updated.driverId,
+      updatedAtIso: updated.updatedAt.toISOString()
+    });
+
+    return { trip: updated };
+  }
+
+  /**
+   * Cancels a trip OR triggers automatic Driver-Cancel Re-Dispatch when a driver drops out pre-arrival.
+   */
+  async cancelTrip(actorUserId: string, actorRole: UserRole, tripId: string, reason?: string) {
+    return withDistributedLock(this.redis, `trip:${tripId}`, 5_000, async () => {
+      const [trip] = await this.db
+        .select()
+        .from(trips)
+        .where(eq(trips.id, tripId))
+        .limit(1);
+
+      if (!trip) {
+        throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+      }
+
+      const now = new Date();
+
+      // Driver cancelling while ACCEPTED (before arrival) -> Auto-Redispatch to next nearby drivers!
+      if (actorRole === "DRIVER" && trip.status === "ACCEPTED") {
+        const [driver] = await this.db
+          .select()
+          .from(driverProfiles)
+          .where(eq(driverProfiles.userId, actorUserId))
+          .limit(1);
+
+        if (!driver || trip.driverId !== driver.id) {
+          throw new TripDomainError(403, "FORBIDDEN", "You are not the assigned driver.");
+        }
+
+        const reopenStatus = getInitialMatchingStatus(trip.pricingMode);
+        assertTripTransition("ACCEPTED", "REDISPATCHING");
+        assertTripTransition("REDISPATCHING", reopenStatus);
+
+        const [reopened] = await this.db
+          .update(trips)
+          .set({
+            status: reopenStatus,
+            driverId: null,
+            agreedFareKobo: null,
+            acceptedAt: null,
+            version: trip.version + 2,
+            updatedAt: now
+          })
+          .where(and(eq(trips.id, trip.id), eq(trips.version, trip.version)))
+          .returning();
+
+        await this.db.insert(tripEvents).values([
+          {
+            tripId: trip.id,
+            fromStatus: "ACCEPTED",
+            toStatus: "REDISPATCHING",
+            actorUserId,
+            actorRole: "DRIVER",
+            metadata: { cancelledDriverId: driver.id, reason: reason ?? "Driver cancelled pre-arrival" }
+          },
+          {
+            tripId: trip.id,
+            fromStatus: "REDISPATCHING",
+            toStatus: reopenStatus,
+            actorUserId,
+            actorRole: "DRIVER"
+          }
+        ]);
+
+        await this.geoService.setDriverBusy(driver.id, false);
+        const redispatchedDriverIds = await this.dispatchToNearbyDrivers({
+          trip: reopened!,
+          excludeDriverIds: new Set([driver.id])
+        });
+
+        this.realtime.emitTripStateUpdate(reopened!.id, reopened!.riderId, actorUserId, {
+          tripId: reopened!.id,
+          status: reopened!.status,
+          version: reopened!.version,
+          pricingMode: reopened!.pricingMode,
+          agreedFareKobo: null,
+          driverId: null,
+          updatedAtIso: reopened!.updatedAt.toISOString()
+        });
+
+        return { trip: reopened!, redispatched: true, redispatchedDriverIds };
+      }
+
+      // Standard terminal cancellation
+      const cancelTarget: TripStatus =
+        actorRole === "DRIVER" ? "CANCELLED_BY_DRIVER" : "CANCELLED_BY_RIDER";
+
+      if (actorRole === "RIDER" && trip.riderId !== actorUserId) {
+        throw new TripDomainError(403, "FORBIDDEN", "You do not own this trip.");
+      }
+
+      try {
+        assertTripTransition(trip.status, cancelTarget);
+      } catch {
+        throw new TripDomainError(
+          409,
+          "INVALID_TRIP_TRANSITION",
+          `Cannot cancel trip while in ${trip.status} state.`
+        );
+      }
+
+      const [cancelled] = await this.db
+        .update(trips)
+        .set({
+          status: cancelTarget,
+          cancellationReason: reason ?? null,
+          cancelledByRole: actorRole,
+          cancelledAt: now,
+          version: trip.version + 1,
+          updatedAt: now
+        })
+        .where(and(eq(trips.id, trip.id), eq(trips.version, trip.version)))
+        .returning();
+
+      await this.db.insert(tripEvents).values({
+        tripId: trip.id,
+        fromStatus: trip.status,
+        toStatus: cancelTarget,
+        actorUserId,
+        actorRole,
+        metadata: { reason: reason ?? null }
+      });
+
+      let driverUserId: string | null = null;
+      if (trip.driverId) {
+        await this.geoService.setDriverBusy(trip.driverId, false);
+        const [drv] = await this.db
+          .select({ userId: driverProfiles.userId })
+          .from(driverProfiles)
+          .where(eq(driverProfiles.id, trip.driverId))
+          .limit(1);
+        driverUserId = drv?.userId ?? null;
+      }
+
+      this.realtime.emitTripStateUpdate(cancelled!.id, cancelled!.riderId, driverUserId, {
+        tripId: cancelled!.id,
+        status: cancelled!.status,
+        version: cancelled!.version,
+        pricingMode: cancelled!.pricingMode,
+        agreedFareKobo: cancelled!.agreedFareKobo,
+        driverId: cancelled!.driverId,
+        updatedAtIso: cancelled!.updatedAt.toISOString()
+      });
+
+      return { trip: cancelled!, redispatched: false, redispatchedDriverIds: [] as string[] };
+    });
+  }
+
+  /** Offline Reconnect State Reconciliation: returns active trip, offers & live driver coordinates */
+  async getActiveTripForUser(userId: string, role: UserRole) {
+    const activeStatuses = Array.from(ACTIVE_TRIP_STATES);
+    let activeTrip: typeof trips.$inferSelect | undefined;
+
+    if (role === "DRIVER") {
+      const [driver] = await this.db
+        .select({ id: driverProfiles.id })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.userId, userId))
+        .limit(1);
+
+      if (driver) {
+        const [found] = await this.db
+          .select()
+          .from(trips)
+          .where(and(eq(trips.driverId, driver.id), inArray(trips.status, activeStatuses)))
+          .orderBy(desc(trips.createdAt))
+          .limit(1);
+        activeTrip = found;
+      }
+    } else {
+      const [found] = await this.db
+        .select()
+        .from(trips)
+        .where(and(eq(trips.riderId, userId), inArray(trips.status, activeStatuses)))
+        .orderBy(desc(trips.createdAt))
+        .limit(1);
+      activeTrip = found;
+    }
+
+    if (!activeTrip) {
+      return { activeTrip: null, offers: [], driverLocation: null };
+    }
+
+    const offers =
+      activeTrip.status === "BIDDING_OPEN"
+        ? await this.db
+            .select()
+            .from(tripOffers)
+            .where(and(eq(tripOffers.tripId, activeTrip.id), eq(tripOffers.status, "PENDING")))
+            .orderBy(desc(tripOffers.createdAt))
+        : [];
+
+    const liveDriver = activeTrip.driverId
+      ? await this.geoService.getLiveDriver(activeTrip.driverId)
+      : null;
+
+    return {
+      activeTrip,
+      offers,
+      driverLocation: liveDriver
+        ? { lat: liveDriver.lat, lng: liveDriver.lng, heading: liveDriver.heading }
+        : null
+    };
+  }
+
+  /** SOS Panic Alert — logs high-severity safety incident + audit record */
+  async triggerSosIncident(
+    reporterUserId: string,
+    reporterRole: UserRole,
+    tripId: string,
+    payload: { description: string; lat?: number; lng?: number }
+  ) {
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+
+    const [incident] = await this.db
+      .insert(incidents)
+      .values({
+        tripId: trip.id,
+        reporterUserId,
+        severity: "CRITICAL_SOS",
+        category: "SOS_PANIC",
+        description: payload.description,
+        lat: payload.lat ?? trip.pickupLat,
+        lng: payload.lng ?? trip.pickupLng,
+        status: "OPEN"
+      })
+      .returning();
+
+    await recordAuditLog(this.db, {
+      actorUserId: reporterUserId,
+      actorRole: reporterRole,
+      action: "TRIP_SOS_TRIGGERED",
+      resourceType: "incident",
+      resourceId: incident!.id,
+      afterState: { tripId: trip.id, severity: "CRITICAL_SOS" }
+    });
+
+    return { incident: incident! };
+  }
+}
