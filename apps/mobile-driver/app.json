@@ -1,0 +1,73 @@
+{
+  "expo": {
+    "name": "RYVV Driver",
+    "slug": "ryvv-driver",
+    "scheme": "ryvv-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/ryvv-logo.png",
+    "userInterfaceStyle": "dark",
+    "splash": {
+      "image": "./assets/ryvv-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#040814"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "net.ryvv.driver",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "RYVV Driver uses your location to match nearby riders and calculate accurate pickup ETAs.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "RYVV Driver collects background location ONLY while you are toggled Online so riders can track your arrival and receive live trip safety updates even while you use turn-by-turn navigation.",
+        "NSCameraUsageDescription": "RYVV Driver uses your camera to photograph mandatory Lagos/Abuja driver KYC documents (LASDRI, Driver's License, Vehicle Registration).",
+        "NSPhotoLibraryUsageDescription": "RYVV Driver accesses your photo library so you can upload required driver verification documents.",
+        "UIBackgroundModes": ["location"],
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "net.ryvv.driver",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/ryvv-logo.png",
+        "backgroundColor": "#040814"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/ryvv-logo.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow RYVV Driver to access location in the background while you are online for trips.",
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true,
+          "isIosBackgroundLocationEnabled": true
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow RYVV Driver to upload required state KYC documents.",
+          "cameraPermission": "Allow RYVV Driver to photograph required state KYC documents."
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "appRole": "DRIVER"
+    }
+  }
+}

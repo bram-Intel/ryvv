@@ -444,4 +444,51 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       emailVerified: Boolean(userRecord.emailVerifiedAt)
     });
   });
+
+  /**
+   * DELETE /v1/auth/me — In-app account deletion (Apple App Store Guideline 5.1.1(v) compliance).
+   * Soft-deletes user, revokes all active refresh sessions, and logs an immutable audit entry.
+   */
+  app.delete("/v1/auth/me", { preHandler: [guards.requireAuth] }, async (request, reply) => {
+    const userId = request.authUser!.sub;
+    const now = new Date();
+
+    const [existing] = await db
+      .select()
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1);
+
+    if (!existing) {
+      return reply.code(404).send({
+        error: { code: "USER_NOT_FOUND", message: "User record not found." }
+      });
+    }
+
+    await db
+      .update(users)
+      .set({
+        isActive: false,
+        deletedAt: now,
+        updatedAt: now
+      })
+      .where(eq(users.id, userId));
+
+    await db
+      .update(refreshSessions)
+      .set({ revokedAt: now })
+      .where(eq(refreshSessions.userId, userId));
+
+    await recordAuditLog(db, {
+      actorUserId: userId,
+      actorRole: request.authUser!.role,
+      action: "AUTH_ACCOUNT_DELETED",
+      resourceType: "user",
+      resourceId: userId,
+      ipAddress: request.ip ?? null,
+      userAgent: request.headers["user-agent"] ?? null
+    });
+
+    return reply.code(200).send({ deleted: true, deletedAtIso: now.toISOString() });
+  });
 }

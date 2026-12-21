@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "RYVV",
+    "slug": "ryvv-rider",
+    "scheme": "ryvv",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/ryvv-logo.png",
+    "userInterfaceStyle": "automatic",
+    "splash": {
+      "image": "./assets/ryvv-logo.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#FFFFFF"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "net.ryvv.rider",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "RYVV uses your location while the app is open to set your pickup point and match nearby drivers in Lagos and Abuja.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "net.ryvv.rider",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/ryvv-logo.png",
+        "backgroundColor": "#FFFFFF"
+      },
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION"
+      ],
+      "blockedPermissions": [
+        "ACCESS_BACKGROUND_LOCATION"
+      ]
+    },
+    "web": {
+      "bundler": "metro",
+      "favicon": "./assets/ryvv-logo.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "RYVV uses your location while the app is open to detect your pickup point.",
+          "isAndroidBackgroundLocationEnabled": false,
+          "isIosBackgroundLocationEnabled": false
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "appRole": "RIDER"
+    }
+  }
+}

@@ -2,15 +2,43 @@
   "name": "@ryvv/mobile-rider",
   "version": "0.1.0",
   "private": true,
+  "main": "expo-router/entry",
   "scripts": {
-    "build": "node -e \"console.log('mobile-rider placeholder ready for Phase 5')\"",
-    "typecheck": "node -e \"console.log('mobile-rider ok')\"",
-    "lint": "node -e \"console.log('mobile-rider ok')\"",
-    "test": "node -e \"console.log('mobile-rider ok')\""
+    "start": "expo start",
+    "dev": "expo start",
+    "android": "expo start --android",
+    "ios": "expo start --ios",
+    "web": "expo start --web --port 8081",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "node -e \"console.log('mobile-rider checks ok')\""
   },
   "dependencies": {
+    "@expo/metro-runtime": "~58.0.19",
+    "@react-native-async-storage/async-storage": "2.2.0",
     "@ryvv/mobile-core": "workspace:*",
     "@ryvv/shared": "workspace:*",
-    "@ryvv/ui-tokens": "workspace:*"
+    "@ryvv/ui-tokens": "workspace:*",
+    "expo": "~58.1.4",
+    "expo-constants": "~58.0.16",
+    "expo-haptics": "~58.0.8",
+    "expo-linking": "~58.0.17",
+    "expo-location": "~58.0.24",
+    "expo-router": "~58.1.1",
+    "expo-secure-store": "~58.0.4",
+    "expo-status-bar": "~58.0.6",
+    "lucide-react-native": "^1.94.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-screens": "~4.31.0",
+    "react-native-svg": "15.16.0",
+    "react-native-web": "~0.21.4"
+  },
+  "devDependencies": {
+    "@types/react": "^19.1.1",
+    "typescript": "^5.7.3"
   }
 }

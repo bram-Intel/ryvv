@@ -1,0 +1,567 @@
+import { Platform } from "react-native";
+import type {
+  CreateTripRequestInput,
+  DriverLocationPing,
+  DriverStatus,
+  GeoPoint,
+  OtpChannel,
+  PricingMode,
+  ResolvedTripPricingMode,
+  TripStatus,
+  UserRole
+} from "@ryvv/shared";
+import { createIdempotencyKey } from "../geo/landmarks";
+
+export interface AuthUser {
+  id: string;
+  role: UserRole;
+  phoneE164: string | null;
+  email: string | null;
+  fullName: string | null;
+  phoneVerified: boolean;
+  emailVerified: boolean;
+}
+
+export interface MobileSession {
+  accessToken: string;
+  refreshToken: string;
+  expiresInSeconds: number;
+  user: AuthUser;
+}
+
+export interface ZoneCategory {
+  id: string;
+  code: string;
+  name: string;
+  seatCapacity: number;
+  baseFareKobo: number;
+  perKmKobo: number;
+  perMinuteKobo: number;
+  minFareKobo: number;
+  commissionBps: number;
+  minBidRatioBps: number;
+}
+
+export interface ServiceZoneSummary {
+  id: string;
+  slug: string;
+  name: string;
+  stateCode: string;
+  currency: string;
+  pricingMode: PricingMode;
+  stateLevyKobo: number;
+  requiredKycDocs: string[];
+  categories: ZoneCategory[];
+}
+
+export interface CachedPlaceResult {
+  id: string;
+  zoneId: string;
+  name: string;
+  address: string;
+  placeId: string | null;
+  lat: number;
+  lng: number;
+}
+
+export interface CategoryFareEstimate {
+  categoryId: string;
+  code: string;
+  name: string;
+  seatCapacity: number;
+  pricingMode: ResolvedTripPricingMode;
+  recommendedFareKobo: number;
+  minBidFareKobo: number;
+}
+
+export interface TripEstimateResponse {
+  zone: {
+    id: string;
+    slug: string;
+    name: string;
+    pricingMode: PricingMode;
+    stateLevyKobo: number;
+  };
+  route: {
+    distanceMeters: number;
+    durationSeconds: number;
+  };
+  estimates: CategoryFareEstimate[];
+}
+
+export interface TripRecord {
+  id: string;
+  riderId: string;
+  driverId: string | null;
+  zoneId: string;
+  categoryId: string;
+  status: TripStatus;
+  pricingMode: ResolvedTripPricingMode;
+  paymentMethod: "CASH" | "WALLET" | "CARD";
+  pickupLat: number;
+  pickupLng: number;
+  pickupAddress: string;
+  dropoffLat: number;
+  dropoffLng: number;
+  dropoffAddress: string;
+  estimatedDistanceM: number;
+  estimatedDurationS: number;
+  recommendedFareKobo: number;
+  proposedFareKobo: number;
+  agreedFareKobo: number | null;
+  pickupPin: string | null;
+  version: number;
+  createdAt: string;
+}
+
+export interface TripOfferRecord {
+  id: string;
+  tripId: string;
+  driverId: string;
+  offeredFareKobo: number;
+  etaSeconds: number;
+  status: string;
+  expiresAt: string;
+}
+
+export interface ActiveTripResponse {
+  activeTrip: TripRecord | null;
+  offers: TripOfferRecord[];
+  driverLocation: { lat: number; lng: number; heading?: number } | null;
+}
+
+export interface DriverKycChecklistItem {
+  docType: string;
+  status: string;
+  expiresAt: string | null;
+}
+
+export interface DriverMeResponse {
+  driver: {
+    id: string;
+    userId: string;
+    zoneId: string;
+    status: DriverStatus;
+    isOnline: boolean;
+    ratingAvg: string;
+    completedTripsCount: number;
+    suspensionReason: string | null;
+  };
+  zone: {
+    id: string;
+    slug: string;
+    name: string;
+    requiredKycDocs: string[];
+    driverDebtCeilingKobo: number;
+  } | null;
+  vehicles: Array<{
+    id: string;
+    make: string;
+    model: string;
+    year: number;
+    color: string;
+    plateNumber: string;
+    engineCc: number | null;
+    isPrimary: boolean;
+  }>;
+  kycChecklist: DriverKycChecklistItem[];
+}
+
+export interface FinanceMeResponse {
+  walletBalanceKobo: number;
+  driver?: {
+    earningsBalanceKobo: number;
+    commissionOwedKobo: number;
+    debtCeilingKobo: number;
+    dispatchBlockedByDebt: boolean;
+  };
+  recentEntries: Array<{
+    id: string;
+    amountKobo: number;
+    entryType: string;
+    description: string | null;
+    createdAt: string;
+  }>;
+}
+
+export interface PaymentTxResponse {
+  transaction: {
+    id: string;
+    reference: string;
+    amountKobo: number;
+    status: string;
+    authorizationUrl: string | null;
+  };
+  idempotentReplay: boolean;
+}
+
+export class RyvvApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    public readonly details?: unknown
+  ) {
+    super(message);
+    this.name = "RyvvApiError";
+  }
+}
+
+export function resolveDefaultApiUrl(): string {
+  const envUrl = process.env.EXPO_PUBLIC_API_URL;
+  if (envUrl && envUrl.trim().length > 0) {
+    return envUrl.replace(/\/+$/, "");
+  }
+  if (Platform.OS === "android") {
+    return "http://10.0.2.2:4000";
+  }
+  return "http://127.0.0.1:4000";
+}
+
+export interface RyvvApiClientConfig {
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+  getSession: () => MobileSession | null;
+  onSessionRotated: (next: MobileSession) => Promise<void> | void;
+  onSessionRevoked: () => Promise<void> | void;
+}
+
+/**
+ * Production-grade mobile REST client with single-flight JWT refresh mutex.
+ * Prevents concurrent 401 responses from replaying an already-rotated refresh token
+ * (which our backend security layer rightfully flags as TOKEN_REUSE_DETECTED).
+ */
+export class RyvvMobileApiClient {
+  public readonly baseUrl: string;
+  private readonly fetchImpl: typeof fetch;
+  private refreshInFlight: Promise<string | null> | null = null;
+
+  constructor(private readonly config: RyvvApiClientConfig) {
+    this.baseUrl = (config.baseUrl ?? resolveDefaultApiUrl()).replace(/\/+$/, "");
+    this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  private async refreshAccessTokenSingleFlight(): Promise<string | null> {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+
+    this.refreshInFlight = (async () => {
+      const current = this.config.getSession();
+      if (!current?.refreshToken) return null;
+
+      try {
+        const res = await this.fetchImpl(`${this.baseUrl}/v1/auth/token/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refreshToken: current.refreshToken })
+        });
+        if (!res.ok) {
+          await this.config.onSessionRevoked();
+          return null;
+        }
+        const rotated = (await res.json()) as {
+          accessToken: string;
+          refreshToken: string;
+          expiresInSeconds: number;
+        };
+        const updated: MobileSession = {
+          ...current,
+          accessToken: rotated.accessToken,
+          refreshToken: rotated.refreshToken,
+          expiresInSeconds: rotated.expiresInSeconds
+        };
+        await this.config.onSessionRotated(updated);
+        return updated.accessToken;
+      } catch {
+        return null;
+      } finally {
+        this.refreshInFlight = null;
+      }
+    })();
+
+    return this.refreshInFlight;
+  }
+
+  async request<T>(
+    path: string,
+    options: {
+      method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+      body?: unknown;
+      auth?: boolean;
+      retryOn401?: boolean;
+    } = {}
+  ): Promise<T> {
+    const { method = "GET", body, auth = true, retryOn401 = true } = options;
+    const headers: Record<string, string> = {};
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    const session = this.config.getSession();
+    if (auth && session?.accessToken) {
+      headers.Authorization = `Bearer ${session.accessToken}`;
+    }
+
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined
+    });
+
+    if (res.status === 401 && auth && retryOn401 && session?.refreshToken) {
+      const freshToken = await this.refreshAccessTokenSingleFlight();
+      if (freshToken) {
+        return this.request<T>(path, { method, body, auth, retryOn401: false });
+      }
+    }
+
+    const raw = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const errObj = (raw as { error?: { code?: string; message?: string; details?: unknown } })
+        .error;
+      throw new RyvvApiError(
+        res.status,
+        errObj?.code ?? `HTTP_${res.status}`,
+        errObj?.message ?? `Request failed (${res.status})`,
+        errObj?.details
+      );
+    }
+
+    return raw as T;
+  }
+
+  // ---- Identity & Multi-Channel OTP ----
+  requestOtp(params: { channel: OtpChannel; target: string; purpose?: "LOGIN" | "RECOVERY" }) {
+    const payload =
+      params.channel === "EMAIL"
+        ? { channel: params.channel, email: params.target, purpose: params.purpose ?? "LOGIN" }
+        : { channel: params.channel, phone: params.target, purpose: params.purpose ?? "LOGIN" };
+    return this.request<{
+      sent: boolean;
+      channel: OtpChannel;
+      provider: string;
+      expiresInSeconds: number;
+      devOtpCode?: string;
+    }>("/v1/auth/otp/request", { method: "POST", body: payload, auth: false });
+  }
+
+  verifyOtp(params: {
+    channel: OtpChannel;
+    target: string;
+    code: string;
+    intendedRole: "RIDER" | "DRIVER";
+    fullName?: string;
+    deviceInfo?: string;
+  }) {
+    const payload = {
+      channel: params.channel,
+      ...(params.channel === "EMAIL" ? { email: params.target } : { phone: params.target }),
+      code: params.code,
+      intendedRole: params.intendedRole,
+      ...(params.fullName ? { fullName: params.fullName } : {}),
+      deviceInfo: params.deviceInfo ?? `${Platform.OS}-ryvv`
+    };
+    return this.request<MobileSession>("/v1/auth/otp/verify", {
+      method: "POST",
+      body: payload,
+      auth: false
+    });
+  }
+
+  logout(refreshToken: string) {
+    return this.request<{ loggedOut: boolean }>("/v1/auth/logout", {
+      method: "POST",
+      body: { refreshToken },
+      auth: false
+    });
+  }
+
+  getMe() {
+    return this.request<AuthUser>("/v1/auth/me");
+  }
+
+  deleteAccount() {
+    return this.request<{ deleted: boolean; deletedAtIso: string }>("/v1/auth/me", {
+      method: "DELETE"
+    });
+  }
+
+  // ---- Zones & Landmarks (PostGIS + pg_trgm Cache) ----
+  listZones() {
+    return this.request<{ zones: ServiceZoneSummary[] }>("/v1/zones", { auth: false });
+  }
+
+  resolveZone(lat: number, lng: number) {
+    return this.request<{ supported: boolean; zone: ServiceZoneSummary }>(
+      `/v1/zones/resolve?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+      { auth: false }
+    );
+  }
+
+  searchPlaces(q: string, zoneId?: string) {
+    const params = new URLSearchParams({ q });
+    if (zoneId) params.set("zoneId", zoneId);
+    return this.request<{ source: string; places: CachedPlaceResult[] }>(
+      `/v1/zones/places/search?${params.toString()}`,
+      { auth: false }
+    );
+  }
+
+  // ---- Trips (Dual Pricing: inDrive BIDDING & Fixed) ----
+  estimateFares(pickup: GeoPoint, dropoff: GeoPoint) {
+    return this.request<TripEstimateResponse>("/v1/trips/estimate", {
+      method: "POST",
+      body: { pickup, dropoff },
+      auth: false
+    });
+  }
+
+  getActiveTrip() {
+    return this.request<ActiveTripResponse>("/v1/trips/active");
+  }
+
+  createTrip(input: Omit<CreateTripRequestInput, "idempotencyKey"> & { idempotencyKey?: string }) {
+    return this.request<{ trip: TripRecord; idempotentReplay: boolean; dispatchedDriverIds: string[] }>(
+      "/v1/trips",
+      {
+        method: "POST",
+        body: {
+          ...input,
+          idempotencyKey: input.idempotencyKey ?? createIdempotencyKey()
+        }
+      }
+    );
+  }
+
+  submitDriverOffer(tripId: string, params: { offeredFareKobo: number; etaSeconds: number }) {
+    return this.request<{ offer: TripOfferRecord; idempotentReplay: boolean }>(
+      `/v1/trips/${tripId}/offers`,
+      {
+        method: "POST",
+        body: {
+          idempotencyKey: createIdempotencyKey(),
+          offeredFareKobo: params.offeredFareKobo,
+          etaSeconds: params.etaSeconds
+        }
+      }
+    );
+  }
+
+  acceptTripOffer(tripId: string, offerId: string) {
+    return this.request<{ trip: TripRecord }>(`/v1/trips/${tripId}/offers/${offerId}/accept`, {
+      method: "POST",
+      body: { idempotencyKey: createIdempotencyKey() }
+    });
+  }
+
+  acceptFixedTrip(tripId: string) {
+    return this.request<{ trip: TripRecord }>(`/v1/trips/${tripId}/accept`, { method: "POST" });
+  }
+
+  markDriverArrived(tripId: string) {
+    return this.request<{ trip: TripRecord }>(`/v1/trips/${tripId}/arrive`, { method: "POST" });
+  }
+
+  startTrip(tripId: string, pickupPin?: string) {
+    return this.request<{ trip: TripRecord }>(`/v1/trips/${tripId}/start`, {
+      method: "POST",
+      body: pickupPin ? { pickupPin } : {}
+    });
+  }
+
+  completeTrip(tripId: string) {
+    return this.request<{ trip: TripRecord }>(`/v1/trips/${tripId}/complete`, { method: "POST" });
+  }
+
+  cancelTrip(tripId: string, reason?: string) {
+    return this.request<{ trip: TripRecord; redispatched?: boolean }>(`/v1/trips/${tripId}/cancel`, {
+      method: "POST",
+      body: reason ? { reason } : {}
+    });
+  }
+
+  triggerSos(tripId: string, payload: { description?: string; lat?: number; lng?: number }) {
+    return this.request<{ incident: { id: string; severity: string } }>(`/v1/trips/${tripId}/sos`, {
+      method: "POST",
+      body: payload
+    });
+  }
+
+  // ---- Driver Onboarding, KYC & GPS ----
+  onboardDriver(input: {
+    zoneSlug: string;
+    vehicleCategoryCode: string;
+    vehicle: {
+      make: string;
+      model: string;
+      year: number;
+      color: string;
+      plateNumber: string;
+      engineCc?: number;
+    };
+  }) {
+    return this.request<{ driver: DriverMeResponse["driver"]; requiredKycDocs: string[] }>(
+      "/v1/drivers/onboarding",
+      { method: "POST", body: input }
+    );
+  }
+
+  getDriverProfile() {
+    return this.request<DriverMeResponse>("/v1/drivers/me");
+  }
+
+  presignDocumentUpload(docType: string, contentType = "image/jpeg") {
+    return this.request<{ uploadUrl: string; storageKey: string; expiresInSeconds: number }>(
+      "/v1/drivers/documents/presign",
+      { method: "POST", body: { docType, contentType } }
+    );
+  }
+
+  submitDriverDocument(input: {
+    docType: string;
+    storageKey: string;
+    docNumber?: string;
+    expiresAtIso?: string;
+  }) {
+    return this.request<{ document: { id: string; status: string }; driverStatus: DriverStatus }>(
+      "/v1/drivers/documents",
+      { method: "POST", body: input }
+    );
+  }
+
+  setDriverAvailability(online: boolean, coords?: GeoPoint) {
+    return this.request<{ online: boolean }>("/v1/drivers/availability", {
+      method: "PATCH",
+      body: coords ? { online, lat: coords.lat, lng: coords.lng } : { online }
+    });
+  }
+
+  sendLocationPing(ping: DriverLocationPing) {
+    return this.request<{ accepted: boolean }>("/v1/drivers/location", {
+      method: "POST",
+      body: ping
+    });
+  }
+
+  // ---- Finance (Wallet Escrow & Paystack Commission Settlement) ----
+  getFinanceSummary() {
+    return this.request<FinanceMeResponse>("/v1/finance/me");
+  }
+
+  initializeWalletTopup(amountKobo: number) {
+    return this.request<PaymentTxResponse>("/v1/finance/wallet/topup", {
+      method: "POST",
+      body: { idempotencyKey: createIdempotencyKey(), amountKobo }
+    });
+  }
+
+  initializeCommissionSettlement(amountKobo?: number) {
+    return this.request<PaymentTxResponse>("/v1/finance/driver/commission/settle", {
+      method: "POST",
+      body: {
+        idempotencyKey: createIdempotencyKey(),
+        ...(amountKobo ? { amountKobo } : {})
+      }
+    });
+  }
+}
