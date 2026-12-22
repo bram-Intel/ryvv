@@ -13,6 +13,12 @@ export const RIDER_FLEET_ICONS: Record<string, ImageSourcePropType> = {
   LOGISTICS: require("../assets/fleet/logistics.webp")
 };
 
+export const RIDER_ILLUSTRATIONS = {
+  welcomeCharacters: require("../assets/illustrations/welcome-characters.webp") as ImageSourcePropType,
+  promoBanner: require("../assets/illustrations/promo-banner.webp") as ImageSourcePropType,
+  emptyReceipt: require("../assets/illustrations/empty-receipt.webp") as ImageSourcePropType
+};
+
 export function getFleetIconForCode(code: string): ImageSourcePropType {
   return RIDER_FLEET_ICONS[code.toUpperCase()] ?? GO_ICON;
 }

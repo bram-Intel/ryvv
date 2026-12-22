@@ -31,7 +31,7 @@ import {
   RyvvBadge,
   RyvvButton,
   RyvvCard,
-  RyvvCityMapPreview,
+  RyvvInteractiveMap,
   useRyvvAuth,
   useRyvvTheme,
   type DriverMeResponse,
@@ -354,10 +354,26 @@ export default function DriverDispatchScreen() {
           </View>
 
           <View style={styles.topActions}>
-            <RyvvBadge
-              label={socketConnected ? "Socket Live" : "Offline"}
-              tone={socketConnected ? "success" : "warning"}
-            />
+            <View
+              style={[
+                styles.statusDotPill,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+              ]}
+            >
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: isOnline
+                      ? theme.semantic.successText
+                      : theme.text.muted
+                  }
+                ]}
+              />
+              <Text style={[styles.statusDotLabel, { color: theme.text.primary }]}>
+                {isOnline ? "Online" : "Offline"}
+              </Text>
+            </View>
             <Pressable
               onPress={() => void loadDriverState()}
               accessibilityLabel="Refresh dispatch state"
@@ -412,6 +428,39 @@ export default function DriverDispatchScreen() {
           </RyvvCard>
         ) : (
           <>
+            {/* Live Interactive Map Cockpit */}
+            <View style={styles.mapFrame}>
+              <RyvvInteractiveMap
+                height={210}
+                showPickupCallout={Boolean(activeTrip)}
+                pickup={
+                  activeTrip
+                    ? {
+                        name: activeTrip.pickupAddress,
+                        address: activeTrip.pickupAddress,
+                        lat: activeTrip.pickupLat,
+                        lng: activeTrip.pickupLng
+                      }
+                    : {
+                        name: profile?.zone?.name ?? "Lagos Corridor",
+                        address: profile?.zone?.name ?? "Lagos Metropolitan",
+                        lat: 6.4478,
+                        lng: 3.4723
+                      }
+                }
+                dropoff={
+                  activeTrip
+                    ? {
+                        name: activeTrip.dropoffAddress,
+                        address: activeTrip.dropoffAddress,
+                        lat: activeTrip.dropoffLat,
+                        lng: activeTrip.dropoffLng
+                      }
+                    : null
+                }
+              />
+            </View>
+
             {/* Big Online / Offline Dispatch Card */}
             <RyvvCard elevated brandBorder={isOnline} style={styles.onlineCard}>
               <View style={styles.onlineHeader}>
@@ -449,14 +498,6 @@ export default function DriverDispatchScreen() {
             {/* ACTIVE TRIP DRIVER FSM CONTROLS */}
             {activeTrip ? (
               <RyvvCard elevated brandBorder style={styles.activeTripCard}>
-                <RyvvCityMapPreview
-                  cityLabel={profile?.zone?.name ?? "Active Trip"}
-                  pickupLabel={activeTrip.pickupAddress}
-                  dropoffLabel={activeTrip.dropoffAddress}
-                  distanceKm={activeTrip.estimatedDistanceM / 1000}
-                  etaMinutes={Math.max(3, Math.round(activeTrip.estimatedDurationS / 60))}
-                  statusTag={activeTrip.status.replace(/_/g, " ")}
-                />
 
                 <View style={styles.fareRow}>
                   <View>
@@ -646,6 +687,21 @@ const styles = StyleSheet.create({
   },
   topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
   topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  statusDotPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: RYVV_RADII.pill,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8
+  },
+  statusDot: { width: 8, height: 8, borderRadius: 4 },
+  statusDotLabel: { fontSize: 12, fontWeight: "700" },
+  mapFrame: {
+    borderRadius: RYVV_RADII.container,
+    overflow: "hidden"
+  },
   title: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
   sub: { fontSize: 12, fontWeight: "500", marginTop: 2 },
   iconBtn: {

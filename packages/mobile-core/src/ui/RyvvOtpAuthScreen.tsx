@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useRef, useState, type ComponentRef } from "react";
 import {
-  Image,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -11,62 +10,73 @@ import {
   View,
   type ImageSourcePropType
 } from "react-native";
-import { ArrowRight, KeyRound, Mail, MessageSquare, Moon, ShieldCheck, Smartphone, Sun } from "lucide-react-native";
+import { ArrowLeft, Mail, MessageSquare, Smartphone } from "lucide-react-native";
 import type { OtpChannel } from "@ryvv/shared";
-import { RYVV_BRAND, RYVV_RADII } from "@ryvv/ui-tokens";
+import { RYVV_RADII } from "@ryvv/ui-tokens";
 import { useRyvvAuth } from "../auth/AuthProvider";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvButton } from "./RyvvButton";
-import { RyvvCard } from "./RyvvCard";
 
+/**
+ * Calm, Bolt-grade progressive 1-question-per-screen authentication flow:
+ * 1. Enter phone (+234) or switch to Email — clean whitespace, zero clutter.
+ * 2. Enter 6-digit verification code with individual focus boxes.
+ * 3. Name capture (only shown once for brand-new accounts).
+ */
 export function RyvvOtpAuthScreen({
   intendedRole,
-  appSubtitle,
-  headline,
-  logoSource,
-  onSuccess
+  onSuccess,
+  onBack
 }: {
   intendedRole: "RIDER" | "DRIVER";
-  appSubtitle: string;
-  headline: string;
-  logoSource: ImageSourcePropType;
-  onSuccess?: () => void;
+  appSubtitle?: string;
+  headline?: string;
+  logoSource?: ImageSourcePropType;
+  onSuccess?: (isNewUser: boolean) => void;
+  onBack?: () => void;
 }) {
-  const { theme, isDark, toggleMode } = useRyvvTheme();
-  const { api, setSession } = useRyvvAuth();
+  const { theme } = useRyvvTheme();
+  const { api, setSession, updateUser } = useRyvvAuth();
 
   const [channel, setChannel] = useState<OtpChannel>("WHATSAPP");
-  const [target, setTarget] = useState("+2348091112233");
-  const [fullName, setFullName] = useState("");
-  const [step, setStep] = useState<"REQUEST" | "VERIFY">("REQUEST");
+  const [phoneLocal, setPhoneLocal] = useState("");
+  const [email, setEmail] = useState("");
+  const [step, setStep] = useState<"INPUT" | "OTP" | "NAME">("INPUT");
   const [code, setCode] = useState("");
+  const [fullName, setFullName] = useState("");
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const switchChannel = (next: OtpChannel) => {
-    setChannel(next);
-    setStep("REQUEST");
-    setError(null);
-    setDevOtpHint(null);
-    setCode("");
-    if (next === "EMAIL") {
-      setTarget(intendedRole === "DRIVER" ? "driver@ryvv.app" : "rider@ryvv.app");
-    } else if (!target.startsWith("+") && !target.startsWith("0")) {
-      setTarget("+2348091112233");
-    }
+  const otpInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+
+  const resolvedTarget = () => {
+    if (channel === "EMAIL") return email.trim().toLowerCase();
+    const digits = phoneLocal.replace(/\D/g, "");
+    if (digits.startsWith("234")) return `+${digits}`;
+    if (digits.startsWith("0")) return `+234${digits.slice(1)}`;
+    return `+234${digits}`;
   };
+
+  const canSend =
+    channel === "EMAIL"
+      ? email.trim().includes("@") && email.trim().includes(".")
+      : phoneLocal.replace(/\D/g, "").length >= 10;
 
   const handleRequestOtp = async () => {
     setError(null);
     setLoading(true);
     try {
-      const res = await api.requestOtp({ channel, target: target.trim() });
-      setStep("VERIFY");
+      const target = resolvedTarget();
+      const res = await api.requestOtp({ channel, target });
+      setStep("OTP");
       if (res.devOtpCode) {
         setDevOtpHint(res.devOtpCode);
         setCode(res.devOtpCode);
+      } else {
+        setCode("");
       }
+      setTimeout(() => otpInputRef.current?.focus(), 180);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -80,13 +90,16 @@ export function RyvvOtpAuthScreen({
     try {
       const session = await api.verifyOtp({
         channel,
-        target: target.trim(),
+        target: resolvedTarget(),
         code: code.trim(),
-        intendedRole,
-        fullName: fullName.trim() || undefined
+        intendedRole
       });
       await setSession(session);
-      onSuccess?.();
+      if (!session.user.fullName) {
+        setStep("NAME");
+      } else {
+        onSuccess?.(false);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -94,11 +107,38 @@ export function RyvvOtpAuthScreen({
     }
   };
 
-  const channels: Array<{ id: OtpChannel; label: string; Icon: typeof MessageSquare }> = [
-    { id: "WHATSAPP", label: "WhatsApp", Icon: MessageSquare },
-    { id: "SMS", label: "SMS", Icon: Smartphone },
-    { id: "EMAIL", label: "Email", Icon: Mail }
-  ];
+  const handleSaveName = async () => {
+    const trimmed = fullName.trim();
+    if (trimmed.length < 2) {
+      onSuccess?.(true);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const updated = await api.updateProfile({ fullName: trimmed });
+      await updateUser({ fullName: updated.fullName });
+      onSuccess?.(true);
+    } catch {
+      await updateUser({ fullName: trimmed });
+      onSuccess?.(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleBackPress = () => {
+    setError(null);
+    if (step === "OTP") {
+      setStep("INPUT");
+      return;
+    }
+    if (step === "NAME") {
+      onSuccess?.(true);
+      return;
+    }
+    onBack?.();
+  };
 
   return (
     <KeyboardAvoidingView
@@ -110,239 +150,307 @@ export function RyvvOtpAuthScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.topRow}>
-          <View style={styles.brandRow}>
-            <View style={styles.logoTile}>
-              <Image source={logoSource} style={styles.logoImg} resizeMode="contain" />
-            </View>
-            <View>
-              <Text style={[styles.brandTitle, { color: theme.text.primary }]}>
-                {RYVV_BRAND.name}
-              </Text>
-              <Text style={[styles.brandSub, { color: theme.text.brandAccent }]}>
-                {appSubtitle}
-              </Text>
-            </View>
-          </View>
-
-          <Pressable
-            onPress={toggleMode}
-            accessibilityRole="button"
-            accessibilityLabel={isDark ? "Switch to light mode" : "Switch to dark mode"}
-            style={[
-              styles.themeBtn,
-              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-            ]}
-          >
-            {isDark ? (
-              <Sun size={18} color={theme.text.primary} />
-            ) : (
-              <Moon size={18} color={theme.text.primary} />
-            )}
-          </Pressable>
+        {/* Minimal top navigation bar */}
+        <View style={styles.navBar}>
+          {onBack || step !== "INPUT" ? (
+            <Pressable
+              onPress={handleBackPress}
+              accessibilityRole="button"
+              accessibilityLabel="Go back"
+              style={styles.backBtn}
+            >
+              <ArrowLeft size={22} color={theme.text.primary} />
+            </Pressable>
+          ) : (
+            <View style={styles.backBtn} />
+          )}
         </View>
 
-        <Text style={[styles.headline, { color: theme.text.primary }]}>{headline}</Text>
-        <Text style={[styles.tagline, { color: theme.text.muted }]}>
-          {RYVV_BRAND.tagline} · Instant passwordless sign-in via WhatsApp, SMS fallback, or Email.
-        </Text>
+        {/* STEP 1: ENTER NUMBER OR EMAIL */}
+        {step === "INPUT" ? (
+          <View style={styles.stage}>
+            <View style={styles.mainContent}>
+              <Text style={[styles.title, { color: theme.text.primary }]}>
+                {channel === "EMAIL" ? "Enter your email" : "Enter your number"}
+              </Text>
 
-        <RyvvCard elevated style={styles.card}>
-          {/* 3-channel switcher */}
-          <View
-            style={[
-              styles.switcher,
-              { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
-            ]}
-          >
-            {channels.map(({ id, label, Icon }) => {
-              const active = channel === id;
-              return (
-                <Pressable
-                  key={id}
-                  onPress={() => switchChannel(id)}
-                  accessibilityRole="button"
+              <Text style={[styles.subtitle, { color: theme.text.secondary }]}>
+                {channel === "WHATSAPP"
+                  ? "We'll send a 6-digit verification code on your WhatsApp."
+                  : channel === "SMS"
+                    ? "We'll send a 6-digit verification code via SMS."
+                    : "We'll email a 6-digit verification code for instant sign-in."}
+              </Text>
+
+              {channel === "EMAIL" ? (
+                <TextInput
+                  value={email}
+                  onChangeText={setEmail}
+                  autoCapitalize="none"
+                  keyboardType="email-address"
+                  placeholder="name@example.com"
+                  placeholderTextColor={theme.text.muted}
                   style={[
-                    styles.switchBtn,
-                    active && { backgroundColor: theme.brand.primary }
+                    styles.singleInput,
+                    {
+                      backgroundColor: theme.bg.surface,
+                      borderColor: theme.brand.primary,
+                      color: theme.text.primary
+                    }
                   ]}
-                >
-                  <Icon
-                    size={14}
-                    color={active ? theme.text.onBrand : theme.text.secondary}
-                  />
-                  <Text
+                />
+              ) : (
+                <View style={styles.phoneRow}>
+                  <View
                     style={[
-                      styles.switchLabel,
-                      { color: active ? theme.text.onBrand : theme.text.secondary }
+                      styles.countryPill,
+                      { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                     ]}
                   >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+                    <Text style={styles.flag}>🇳🇬</Text>
+                    <Text style={[styles.dialCode, { color: theme.text.primary }]}>+234</Text>
+                  </View>
 
-          {step === "REQUEST" ? (
-            <View style={styles.form}>
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: theme.text.secondary }]}>
-                  {channel === "EMAIL" ? "Email Address" : "Nigerian Phone Number"}
-                </Text>
-                <TextInput
-                  value={target}
-                  onChangeText={setTarget}
-                  autoCapitalize="none"
-                  keyboardType={channel === "EMAIL" ? "email-address" : "phone-pad"}
-                  placeholder={channel === "EMAIL" ? "you@example.com" : "+234 809 111 2233"}
-                  placeholderTextColor={theme.text.muted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bg.canvas,
-                      borderColor: theme.border.strong,
-                      color: theme.text.primary
-                    }
-                  ]}
-                />
-              </View>
-
-              <View style={styles.field}>
-                <Text style={[styles.fieldLabel, { color: theme.text.secondary }]}>
-                  Full Name (optional for returning accounts)
-                </Text>
-                <TextInput
-                  value={fullName}
-                  onChangeText={setFullName}
-                  placeholder={intendedRole === "DRIVER" ? "Chinedu Okafor" : "Adaeze Bello"}
-                  placeholderTextColor={theme.text.muted}
-                  style={[
-                    styles.input,
-                    {
-                      backgroundColor: theme.bg.canvas,
-                      borderColor: theme.border.strong,
-                      color: theme.text.primary
-                    }
-                  ]}
-                />
-              </View>
+                  <TextInput
+                    value={phoneLocal}
+                    onChangeText={setPhoneLocal}
+                    keyboardType="phone-pad"
+                    placeholder="809 111 2233"
+                    placeholderTextColor={theme.text.muted}
+                    style={[
+                      styles.phoneInput,
+                      {
+                        backgroundColor: theme.bg.canvas,
+                        borderColor: theme.brand.primary,
+                        color: theme.text.primary
+                      }
+                    ]}
+                  />
+                </View>
+              )}
 
               {error ? (
-                <View
-                  style={[
-                    styles.errorBox,
-                    {
-                      backgroundColor: theme.semantic.dangerBg,
-                      borderColor: theme.semantic.dangerBorder
-                    }
-                  ]}
-                >
-                  <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
-                    {error}
-                  </Text>
-                </View>
+                <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
+                  {error}
+                </Text>
               ) : null}
 
-              <RyvvButton
-                label={
-                  channel === "WHATSAPP"
-                    ? "Send WhatsApp Code"
-                    : channel === "SMS"
-                      ? "Send SMS Code"
-                      : "Send Email Code"
-                }
-                loading={loading}
-                disabled={target.trim().length < 5}
-                onPress={() => void handleRequestOtp()}
-                rightIcon={<ArrowRight size={16} color={theme.text.onBrand} />}
-              />
+              {/* Calm "Or" divider + alternative channels */}
+              <View style={styles.dividerRow}>
+                <View style={[styles.hairline, { backgroundColor: theme.border.subtle }]} />
+                <Text style={[styles.orText, { color: theme.text.muted }]}>Or</Text>
+                <View style={[styles.hairline, { backgroundColor: theme.border.subtle }]} />
+              </View>
+
+              <View style={styles.altStack}>
+                {channel !== "WHATSAPP" ? (
+                  <Pressable
+                    onPress={() => {
+                      setChannel("WHATSAPP");
+                      setError(null);
+                    }}
+                    style={[
+                      styles.altPill,
+                      { borderColor: theme.border.strong, backgroundColor: theme.bg.canvas }
+                    ]}
+                  >
+                    <MessageSquare size={18} color={theme.brand.primary} />
+                    <Text style={[styles.altPillText, { color: theme.text.primary }]}>
+                      Continue with WhatsApp
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {channel !== "SMS" ? (
+                  <Pressable
+                    onPress={() => {
+                      setChannel("SMS");
+                      setError(null);
+                    }}
+                    style={[
+                      styles.altPill,
+                      { borderColor: theme.border.strong, backgroundColor: theme.bg.canvas }
+                    ]}
+                  >
+                    <Smartphone size={18} color={theme.text.secondary} />
+                    <Text style={[styles.altPillText, { color: theme.text.primary }]}>
+                      Send code via SMS instead
+                    </Text>
+                  </Pressable>
+                ) : null}
+
+                {channel !== "EMAIL" ? (
+                  <Pressable
+                    onPress={() => {
+                      setChannel("EMAIL");
+                      setError(null);
+                    }}
+                    style={[
+                      styles.altPill,
+                      { borderColor: theme.border.strong, backgroundColor: theme.bg.canvas }
+                    ]}
+                  >
+                    <Mail size={18} color={theme.text.secondary} />
+                    <Text style={[styles.altPillText, { color: theme.text.primary }]}>
+                      Continue with Email
+                    </Text>
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
-          ) : (
-            <View style={styles.form}>
+
+            <View style={styles.bottomDock}>
+              <RyvvButton
+                label="Continue"
+                loading={loading}
+                disabled={!canSend}
+                onPress={() => void handleRequestOtp()}
+              />
+              <Text style={[styles.legalText, { color: theme.text.muted }]}>
+                By continuing, you agree to RYVV&apos;s Terms &amp; Conditions and acknowledge our
+                Privacy Policy.
+              </Text>
+            </View>
+          </View>
+        ) : null}
+
+        {/* STEP 2: 6-BOX OTP CODE ENTRY */}
+        {step === "OTP" ? (
+          <View style={styles.stage}>
+            <View style={styles.mainContent}>
+              <Text style={[styles.title, { color: theme.text.primary }]}>
+                Enter the 6-digit code
+              </Text>
+              <Text style={[styles.subtitle, { color: theme.text.secondary }]}>
+                Sent via {channel === "EMAIL" ? "Email" : channel === "SMS" ? "SMS" : "WhatsApp"} to{" "}
+                <Text style={{ fontWeight: "700", color: theme.text.primary }}>
+                  {resolvedTarget()}
+                </Text>
+              </Text>
+
               {devOtpHint ? (
                 <View
                   style={[
-                    styles.devHint,
+                    styles.devHintPill,
                     { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
                   ]}
                 >
                   <Text style={[styles.devHintLabel, { color: theme.text.secondary }]}>
-                    Dev OTP Code
+                    Test code
                   </Text>
-                  <Text style={[styles.devHintCode, { color: theme.text.brandAccent }]}>
+                  <Text style={[styles.devHintVal, { color: theme.brand.primary }]}>
                     {devOtpHint}
                   </Text>
                 </View>
               ) : null}
 
-              <View style={styles.field}>
-                <View style={styles.codeLabelRow}>
-                  <KeyRound size={14} color={theme.brand.primary} />
-                  <Text style={[styles.fieldLabel, { color: theme.text.secondary }]}>
-                    Enter 6-Digit Verification Code
-                  </Text>
-                </View>
-                <TextInput
-                  value={code}
-                  onChangeText={(txt) => setCode(txt.replace(/\D/g, "").slice(0, 6))}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  placeholder="123456"
-                  placeholderTextColor={theme.text.muted}
-                  style={[
-                    styles.codeInput,
-                    {
-                      backgroundColor: theme.bg.canvas,
-                      borderColor: theme.border.strong,
-                      color: theme.text.primary
-                    }
-                  ]}
-                />
-              </View>
+              {/* Individual 6-digit visual boxes backed by accessible hidden input */}
+              <Pressable
+                onPress={() => otpInputRef.current?.focus()}
+                style={styles.otpBoxesRow}
+              >
+                {[0, 1, 2, 3, 4, 5].map((idx) => {
+                  const char = code[idx] ?? "";
+                  const focused = code.length === idx || (code.length === 6 && idx === 5);
+                  return (
+                    <View
+                      key={idx}
+                      style={[
+                        styles.otpCell,
+                        {
+                          backgroundColor: theme.bg.surface,
+                          borderColor: focused
+                            ? theme.brand.primary
+                            : char
+                              ? theme.border.strong
+                              : theme.border.subtle
+                        }
+                      ]}
+                    >
+                      <Text style={[styles.otpDigit, { color: theme.text.primary }]}>{char}</Text>
+                    </View>
+                  );
+                })}
+              </Pressable>
+
+              <TextInput
+                ref={otpInputRef}
+                value={code}
+                onChangeText={(txt) => setCode(txt.replace(/\D/g, "").slice(0, 6))}
+                keyboardType="number-pad"
+                maxLength={6}
+                textContentType="oneTimeCode"
+                style={styles.hiddenInput}
+              />
 
               {error ? (
-                <View
-                  style={[
-                    styles.errorBox,
-                    {
-                      backgroundColor: theme.semantic.dangerBg,
-                      borderColor: theme.semantic.dangerBorder
-                    }
-                  ]}
-                >
-                  <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
-                    {error}
-                  </Text>
-                </View>
+                <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
+                  {error}
+                </Text>
               ) : null}
 
+              <Pressable
+                onPress={() => void handleRequestOtp()}
+                disabled={loading}
+                style={styles.resendBtn}
+              >
+                <Text style={[styles.resendText, { color: theme.text.brandAccent }]}>
+                  Didn&apos;t receive a code? Resend
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.bottomDock}>
               <RyvvButton
                 label="Verify & Continue"
                 loading={loading}
                 disabled={code.length !== 6}
                 onPress={() => void handleVerifyOtp()}
-                rightIcon={<ArrowRight size={16} color={theme.text.onBrand} />}
-              />
-
-              <RyvvButton
-                label="Change channel or number"
-                variant="ghost"
-                onPress={() => {
-                  setStep("REQUEST");
-                  setError(null);
-                }}
               />
             </View>
-          )}
-        </RyvvCard>
+          </View>
+        ) : null}
 
-        <View style={styles.footerRow}>
-          <ShieldCheck size={14} color={theme.semantic.successText} />
-          <Text style={[styles.footerText, { color: theme.text.muted }]}>
-            Encrypted device storage · Rotated refresh sessions · NDPR compliant
-          </Text>
-        </View>
+        {/* STEP 3: NEW USER NAME CAPTURE */}
+        {step === "NAME" ? (
+          <View style={styles.stage}>
+            <View style={styles.mainContent}>
+              <Text style={[styles.title, { color: theme.text.primary }]}>
+                What&apos;s your name?
+              </Text>
+              <Text style={[styles.subtitle, { color: theme.text.secondary }]}>
+                So your {intendedRole === "DRIVER" ? "riders" : "drivers"} know who they&apos;re
+                meeting at pickup.
+              </Text>
+
+              <TextInput
+                value={fullName}
+                onChangeText={setFullName}
+                autoFocus
+                placeholder={intendedRole === "DRIVER" ? "Chinedu Okafor" : "Adaeze Bello"}
+                placeholderTextColor={theme.text.muted}
+                style={[
+                  styles.singleInput,
+                  {
+                    backgroundColor: theme.bg.canvas,
+                    borderColor: theme.brand.primary,
+                    color: theme.text.primary
+                  }
+                ]}
+              />
+            </View>
+
+            <View style={styles.bottomDock}>
+              <RyvvButton
+                label="Continue"
+                loading={loading}
+                disabled={fullName.trim().length < 2}
+                onPress={() => void handleSaveName()}
+              />
+              <RyvvButton label="Skip for now" variant="ghost" onPress={() => onSuccess?.(true)} />
+            </View>
+          </View>
+        ) : null}
       </ScrollView>
     </KeyboardAvoidingView>
   );
@@ -352,108 +460,134 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   scroll: {
     flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingTop: 56,
-    paddingBottom: 32,
-    maxWidth: 520,
+    paddingHorizontal: 22,
+    paddingTop: 48,
+    paddingBottom: 28,
+    maxWidth: 480,
     width: "100%",
     alignSelf: "center"
   },
-  topRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 28
-  },
-  brandRow: { flexDirection: "row", alignItems: "center", gap: 12 },
-  logoTile: {
-    width: 46,
-    height: 46,
-    borderRadius: RYVV_RADII.input,
-    backgroundColor: "#FFFFFF",
-    padding: 5,
-    alignItems: "center",
+  navBar: {
+    height: 44,
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(15, 23, 42, 0.08)"
+    marginBottom: 16
   },
-  logoImg: { width: "100%", height: "100%" },
-  brandTitle: { fontSize: 20, fontWeight: "800", letterSpacing: -0.4 },
-  brandSub: { fontSize: 12, fontWeight: "700", marginTop: 2 },
-  themeBtn: {
+  backBtn: {
     width: 44,
     height: 44,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
-    alignItems: "center",
     justifyContent: "center"
   },
-  headline: { fontSize: 28, fontWeight: "800", letterSpacing: -0.6, lineHeight: 34 },
-  tagline: { fontSize: 14, lineHeight: 20, marginTop: 8, marginBottom: 22 },
-  card: { borderRadius: RYVV_RADII.container, padding: 18 },
-  switcher: {
+  stage: {
+    flex: 1,
+    justifyContent: "space-between",
+    gap: 28
+  },
+  mainContent: { gap: 16 },
+  title: {
+    fontSize: 28,
+    fontWeight: "800",
+    letterSpacing: -0.6,
+    lineHeight: 34
+  },
+  subtitle: {
+    fontSize: 15,
+    lineHeight: 22
+  },
+  phoneRow: {
     flexDirection: "row",
+    gap: 10,
+    marginTop: 6
+  },
+  countryPill: {
+    minHeight: 54,
+    paddingHorizontal: 14,
     borderRadius: RYVV_RADII.input,
     borderWidth: 1,
-    padding: 4,
-    gap: 4
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6
   },
-  switchBtn: {
+  flag: { fontSize: 18 },
+  dialCode: { fontSize: 15, fontWeight: "700" },
+  phoneInput: {
     flex: 1,
-    minHeight: 40,
-    borderRadius: 9,
+    minWidth: 0,
+    minHeight: 54,
+    borderRadius: RYVV_RADII.input,
+    borderWidth: 1.5,
+    paddingHorizontal: 16,
+    fontSize: 17,
+    fontWeight: "600"
+  },
+  singleInput: {
+    minHeight: 54,
+    borderRadius: RYVV_RADII.input,
+    borderWidth: 1.5,
+    paddingHorizontal: 16,
+    fontSize: 16,
+    fontWeight: "600",
+    marginTop: 6
+  },
+  dividerRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    marginVertical: 8
+  },
+  hairline: { flex: 1, height: 1 },
+  orText: { fontSize: 13, fontWeight: "500" },
+  altStack: { gap: 10 },
+  altPill: {
+    minHeight: 52,
+    borderRadius: RYVV_RADII.pill,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6
+    gap: 10,
+    paddingHorizontal: 18
   },
-  switchLabel: { fontSize: 12, fontWeight: "700" },
-  form: { marginTop: 18, gap: 14 },
-  field: { gap: 6 },
-  fieldLabel: { fontSize: 12, fontWeight: "600" },
-  codeLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  input: {
-    minHeight: 48,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 15,
-    fontWeight: "600"
-  },
-  codeInput: {
-    minHeight: 54,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: 10,
-    textAlign: "center"
-  },
-  devHint: {
+  altPillText: { fontSize: 15, fontWeight: "700" },
+  devHintPill: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    borderWidth: 1,
+    justifyContent: "space-between",
     borderRadius: RYVV_RADII.input,
+    borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 10
   },
   devHintLabel: { fontSize: 12, fontWeight: "600" },
-  devHintCode: { fontSize: 16, fontWeight: "800", letterSpacing: 4 },
-  errorBox: {
-    borderWidth: 1,
-    borderRadius: RYVV_RADII.input,
-    paddingHorizontal: 12,
-    paddingVertical: 10
-  },
-  errorText: { fontSize: 12, fontWeight: "600" },
-  footerRow: {
+  devHintVal: { fontSize: 16, fontWeight: "800", letterSpacing: 4 },
+  otpBoxesRow: {
     flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-    marginTop: 22
+    justifyContent: "space-between",
+    gap: 8,
+    marginTop: 8
   },
-  footerText: { fontSize: 11, fontWeight: "500" }
+  otpCell: {
+    flex: 1,
+    height: 56,
+    borderRadius: RYVV_RADII.input,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  otpDigit: { fontSize: 22, fontWeight: "800" },
+  hiddenInput: {
+    position: "absolute",
+    opacity: 0.01,
+    height: 1,
+    width: 1
+  },
+  resendBtn: { paddingVertical: 8 },
+  resendText: { fontSize: 14, fontWeight: "700" },
+  errorText: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+  bottomDock: { gap: 12, paddingTop: 12 },
+  legalText: {
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+    paddingHorizontal: 8
+  }
 });

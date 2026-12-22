@@ -8,4 +8,6 @@ export * from "./ui/RyvvBadge";
 export * from "./ui/RyvvButton";
 export * from "./ui/RyvvCard";
 export * from "./ui/RyvvCityMapPreview";
+export * from "./ui/RyvvInteractiveMap";
 export * from "./ui/RyvvOtpAuthScreen";
+export * from "./ui/RyvvSafetyBadges";

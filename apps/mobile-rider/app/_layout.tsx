@@ -11,6 +11,7 @@ function RiderNavigator() {
       <Stack
         screenOptions={{
           headerShown: false,
+          animation: "slide_from_right",
           contentStyle: { backgroundColor: theme.bg.canvas }
         }}
       />
@@ -21,7 +22,7 @@ function RiderNavigator() {
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
-      <RyvvThemeProvider defaultMode="light" storageKey="ryvv_rider_theme">
+      <RyvvThemeProvider defaultMode="system" storageKey="ryvv_rider_theme">
         <RyvvAuthProvider storageKey="ryvv_rider_session_v1">
           <RiderNavigator />
         </RyvvAuthProvider>

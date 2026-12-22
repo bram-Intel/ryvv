@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { ExternalLink, RefreshCw, ShieldCheck } from "lucide-react-native";
+import { useRouter } from "expo-router";
+import { ArrowLeft, ExternalLink, RefreshCw, ShieldCheck } from "lucide-react-native";
 import { formatNgnFromKobo } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
@@ -14,9 +15,10 @@ import {
 
 const TOPUP_PRESETS_KOBO = [200_000, 500_000, 1_000_000, 2_000_000] as const;
 
-export default function RiderWalletScreen() {
+export default function RiderWalletDetailScreen() {
   const { theme } = useRyvvTheme();
   const { api } = useRyvvAuth();
+  const router = useRouter();
 
   const [finance, setFinance] = useState<FinanceMeResponse | null>(null);
   const [selectedKobo, setSelectedKobo] = useState<number>(500_000);
@@ -45,9 +47,7 @@ export default function RiderWalletScreen() {
     try {
       const res = await api.initializeWalletTopup(selectedKobo);
       if (res.transaction.authorizationUrl) {
-        setMessage(
-          `Paystack checkout initialized (Ref: ${res.transaction.reference}). Complete payment to credit your wallet immediately.`
-        );
+        setMessage(`Paystack checkout ready (Ref: ${res.transaction.reference}).`);
         await Linking.openURL(res.transaction.authorizationUrl).catch(() => undefined);
       }
     } catch (err) {
@@ -60,36 +60,32 @@ export default function RiderWalletScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.topRow}>
-          <Text style={[styles.title, { color: theme.text.primary }]}>RYVV Wallet</Text>
-          <Pressable
-            onPress={() => void loadFinance()}
-            accessibilityLabel="Refresh wallet balance"
-            style={[
-              styles.refreshBtn,
-              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-            ]}
-          >
-            <RefreshCw size={16} color={theme.text.secondary} />
+        <View style={styles.nav}>
+          <Pressable onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Back">
+            <ArrowLeft size={22} color={theme.text.primary} />
+          </Pressable>
+          <Text style={[styles.navTitle, { color: theme.text.primary }]}>Payment &amp; Wallet</Text>
+          <Pressable onPress={() => void loadFinance()} style={styles.backBtn} accessibilityLabel="Refresh">
+            <RefreshCw size={18} color={theme.text.secondary} />
           </Pressable>
         </View>
 
         <RyvvCard elevated brandBorder style={styles.balanceCard}>
-          <Text style={[styles.eyebrow, { color: theme.text.muted }]}>AVAILABLE WALLET BALANCE</Text>
+          <Text style={[styles.eyebrow, { color: theme.text.muted }]}>RYVV WALLET BALANCE</Text>
           <Text style={[styles.balanceValue, { color: theme.text.primary }]}>
             {formatNgnFromKobo(finance?.walletBalanceKobo ?? 0)}
           </Text>
           <View style={styles.perkRow}>
             <ShieldCheck size={15} color={theme.semantic.successText} />
             <Text style={[styles.perkText, { color: theme.text.secondary }]}>
-              Protected by Trip Escrow — cancelled trips refund in 1ms with zero Nigerian bank card-hold delays.
+              Cancelled trips refund immediately with zero bank card-hold delays.
             </Text>
           </View>
         </RyvvCard>
 
         <RyvvCard style={styles.topupCard}>
           <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
-            Fund via Paystack (Card / Transfer / USSD)
+            Add funds via Paystack
           </Text>
           <View style={styles.presetGrid}>
             {TOPUP_PRESETS_KOBO.map((kobo) => {
@@ -109,7 +105,7 @@ export default function RiderWalletScreen() {
                   <Text
                     style={[
                       styles.presetText,
-                      { color: active ? theme.text.onBrand : theme.text.primary }
+                      { color: active ? "#FFFFFF" : theme.text.primary }
                     ]}
                   >
                     {formatNgnFromKobo(kobo)}
@@ -124,18 +120,18 @@ export default function RiderWalletScreen() {
           ) : null}
 
           <RyvvButton
-            label={`Top Up ${formatNgnFromKobo(selectedKobo)}`}
+            label={`Top up ${formatNgnFromKobo(selectedKobo)}`}
             loading={loading}
             onPress={() => void handleTopup()}
-            rightIcon={<ExternalLink size={15} color={theme.text.onBrand} />}
+            rightIcon={<ExternalLink size={15} color="#FFFFFF" />}
           />
         </RyvvCard>
 
         <View style={styles.historyBlock}>
-          <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>Recent Activity</Text>
+          <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>Transactions</Text>
           {(finance?.recentEntries ?? []).length === 0 ? (
             <Text style={[styles.emptyText, { color: theme.text.muted }]}>
-              No wallet ledger entries yet. Cash trips do not require a wallet balance.
+              No wallet transactions yet. Cash trips require no wallet balance.
             </Text>
           ) : (
             (finance?.recentEntries ?? []).map((entry) => {
@@ -179,26 +175,25 @@ export default function RiderWalletScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingBottom: 32,
     gap: 16,
-    maxWidth: 560,
+    maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
-  topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  title: { fontSize: 24, fontWeight: "800", letterSpacing: -0.5 },
-  refreshBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
+  nav: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center"
+    justifyContent: "space-between",
+    height: 52
   },
+  backBtn: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
+  navTitle: { fontSize: 18, fontWeight: "800" },
   balanceCard: { borderRadius: RYVV_RADII.container, gap: 8 },
   eyebrow: { fontSize: 11, fontWeight: "700", letterSpacing: 0.5 },
   balanceValue: { fontSize: 34, fontWeight: "900", letterSpacing: -0.8 },
-  perkRow: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginTop: 4 },
+  perkRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 4 },
   perkText: { flex: 1, fontSize: 12, lineHeight: 17 },
   topupCard: { gap: 14 },
   sectionTitle: { fontSize: 15, fontWeight: "800" },
@@ -206,14 +201,14 @@ const styles = StyleSheet.create({
   presetChip: {
     flex: 1,
     minWidth: "45%",
-    minHeight: 44,
+    minHeight: 46,
     borderRadius: RYVV_RADII.input,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
   presetText: { fontSize: 14, fontWeight: "800" },
-  statusMsg: { fontSize: 12, fontWeight: "600", lineHeight: 18 },
+  statusMsg: { fontSize: 12, fontWeight: "600" },
   historyBlock: { gap: 8 },
   emptyText: { fontSize: 13, lineHeight: 19 },
   entryRow: {

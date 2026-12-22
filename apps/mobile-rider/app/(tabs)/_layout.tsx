@@ -1,5 +1,5 @@
 import { Redirect, Tabs } from "expo-router";
-import { Car, LayoutGrid, User, Wallet } from "lucide-react-native";
+import { Home, ReceiptText, UserCircle2 } from "lucide-react-native";
 import { useRyvvAuth, useRyvvTheme } from "@ryvv/mobile-core";
 
 export default function RiderTabsLayout() {
@@ -21,7 +21,7 @@ export default function RiderTabsLayout() {
           borderTopColor: theme.border.subtle,
           minHeight: 74,
           height: 74,
-          paddingTop: 4,
+          paddingTop: 6,
           paddingBottom: 14
         },
         tabBarItemStyle: {
@@ -39,29 +39,22 @@ export default function RiderTabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "Ride",
-          tabBarIcon: ({ color }) => <Car size={20} color={color} />
+          title: "Home",
+          tabBarIcon: ({ color }) => <Home size={21} color={color} />
         }}
       />
       <Tabs.Screen
-        name="services"
+        name="activity"
         options={{
-          title: "Services",
-          tabBarIcon: ({ color }) => <LayoutGrid size={20} color={color} />
+          title: "Activity",
+          tabBarIcon: ({ color }) => <ReceiptText size={21} color={color} />
         }}
       />
       <Tabs.Screen
-        name="wallet"
+        name="account"
         options={{
-          title: "Wallet",
-          tabBarIcon: ({ color }) => <Wallet size={20} color={color} />
-        }}
-      />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          title: "Profile",
-          tabBarIcon: ({ color }) => <User size={20} color={color} />
+          title: "Account",
+          tabBarIcon: ({ color }) => <UserCircle2 size={21} color={color} />
         }}
       />
     </Tabs>

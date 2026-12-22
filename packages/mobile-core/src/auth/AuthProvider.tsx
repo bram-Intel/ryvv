@@ -22,6 +22,7 @@ interface AuthContextValue {
   api: RyvvMobileApiClient;
   socket: RyvvSocketClient;
   setSession: (next: MobileSession) => Promise<void>;
+  updateUser: (partial: Partial<MobileSession["user"]>) => Promise<void>;
   signOut: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 }
@@ -124,6 +125,18 @@ export function RyvvAuthProvider({
     [persistSession]
   );
 
+  const updateUser = useCallback(
+    async (partial: Partial<MobileSession["user"]>) => {
+      const current = sessionRef.current;
+      if (!current) return;
+      await persistSession({
+        ...current,
+        user: { ...current.user, ...partial }
+      });
+    },
+    [persistSession]
+  );
+
   const signOut = useCallback(async () => {
     const refresh = sessionRef.current?.refreshToken;
     socket.disconnect();
@@ -147,10 +160,11 @@ export function RyvvAuthProvider({
       api,
       socket,
       setSession,
+      updateUser,
       signOut,
       deleteAccount
     }),
-    [session, bootstrapping, socketConnected, api, socket, setSession, signOut, deleteAccount]
+    [session, bootstrapping, socketConnected, api, socket, setSession, updateUser, signOut, deleteAccount]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

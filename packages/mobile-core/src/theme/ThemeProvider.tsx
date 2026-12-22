@@ -4,12 +4,15 @@ import { RYVV_DARK_THEME, RYVV_LIGHT_THEME, type RyvvThemePalette } from "@ryvv/
 import { getPrefItem, setPrefItem } from "../storage/secure-storage";
 
 export type ThemeMode = "light" | "dark";
+export type ThemePreference = "system" | "light" | "dark";
 
 interface ThemeContextValue {
   mode: ThemeMode;
+  preference: ThemePreference;
   isDark: boolean;
   theme: RyvvThemePalette;
   setMode: (mode: ThemeMode) => void;
+  setPreference: (pref: ThemePreference) => void;
   toggleMode: () => void;
 }
 
@@ -21,18 +24,17 @@ export function RyvvThemeProvider({
   storageKey = "ryvv_theme_mode"
 }: {
   children: React.ReactNode;
-  defaultMode?: ThemeMode;
+  defaultMode?: ThemePreference;
   storageKey?: string;
 }) {
   const systemScheme = useColorScheme();
-  const initialMode: ThemeMode = defaultMode ?? (systemScheme === "dark" ? "dark" : "light");
-  const [mode, setModeState] = useState<ThemeMode>(initialMode);
+  const [preference, setPreferenceState] = useState<ThemePreference>(defaultMode ?? "system");
 
   useEffect(() => {
     let active = true;
     void getPrefItem(storageKey).then((saved) => {
-      if (active && (saved === "light" || saved === "dark")) {
-        setModeState(saved);
+      if (active && (saved === "system" || saved === "light" || saved === "dark")) {
+        setPreferenceState(saved);
       }
     });
     return () => {
@@ -40,31 +42,39 @@ export function RyvvThemeProvider({
     };
   }, [storageKey]);
 
-  const setMode = useCallback(
-    (next: ThemeMode) => {
-      setModeState(next);
+  const mode: ThemeMode =
+    preference === "system" ? (systemScheme === "dark" ? "dark" : "light") : preference;
+
+  const setPreference = useCallback(
+    (next: ThemePreference) => {
+      setPreferenceState(next);
       void setPrefItem(storageKey, next);
     },
     [storageKey]
   );
 
+  const setMode = useCallback(
+    (next: ThemeMode) => {
+      setPreference(next);
+    },
+    [setPreference]
+  );
+
   const toggleMode = useCallback(() => {
-    setModeState((prev) => {
-      const next: ThemeMode = prev === "dark" ? "light" : "dark";
-      void setPrefItem(storageKey, next);
-      return next;
-    });
-  }, [storageKey]);
+    setPreference(mode === "dark" ? "light" : "dark");
+  }, [mode, setPreference]);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       mode,
+      preference,
       isDark: mode === "dark",
       theme: mode === "dark" ? RYVV_DARK_THEME : RYVV_LIGHT_THEME,
       setMode,
+      setPreference,
       toggleMode
     }),
-    [mode, setMode, toggleMode]
+    [mode, preference, setMode, setPreference, toggleMode]
   );
 
   return <RyvvThemeContext.Provider value={value}>{children}</RyvvThemeContext.Provider>;

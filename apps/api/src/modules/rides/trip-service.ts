@@ -1095,6 +1095,34 @@ export class TripService {
     };
   }
 
+  /** Returns recent completed, cancelled, or active trip history for Rider or Driver */
+  async getTripHistoryForUser(userId: string, role: UserRole, limit = 25) {
+    if (role === "DRIVER") {
+      const [driver] = await this.db
+        .select({ id: driverProfiles.id })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.userId, userId))
+        .limit(1);
+
+      if (!driver) return { trips: [] };
+      const rows = await this.db
+        .select()
+        .from(trips)
+        .where(eq(trips.driverId, driver.id))
+        .orderBy(desc(trips.createdAt))
+        .limit(limit);
+      return { trips: rows };
+    }
+
+    const rows = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.riderId, userId))
+      .orderBy(desc(trips.createdAt))
+      .limit(limit);
+    return { trips: rows };
+  }
+
   /** SOS Panic Alert — logs high-severity safety incident + audit record */
   async triggerSosIncident(
     reporterUserId: string,

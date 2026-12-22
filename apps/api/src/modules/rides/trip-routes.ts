@@ -76,6 +76,25 @@ export function registerTripRoutes(
     }
   );
 
+  /** GET /v1/trips/history — Paginated trip order history for Rider or Driver */
+  app.get(
+    "/v1/trips/history",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const query = z
+        .object({
+          limit: z.coerce.number().int().min(1).max(50).default(25)
+        })
+        .parse(request.query ?? {});
+      const result = await tripService.getTripHistoryForUser(
+        request.authUser!.sub,
+        request.authUser!.role,
+        query.limit
+      );
+      return reply.code(200).send(result);
+    }
+  );
+
   /** POST /v1/trips — Idempotent ride creation (FIXED or inDrive BIDDING) */
   app.post(
     "/v1/trips",

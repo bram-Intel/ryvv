@@ -397,6 +397,13 @@ export class RyvvMobileApiClient {
     return this.request<AuthUser>("/v1/auth/me");
   }
 
+  updateProfile(input: { fullName?: string; email?: string }) {
+    return this.request<AuthUser>("/v1/auth/me", {
+      method: "PATCH",
+      body: input
+    });
+  }
+
   deleteAccount() {
     return this.request<{ deleted: boolean; deletedAtIso: string }>("/v1/auth/me", {
       method: "DELETE"
@@ -435,6 +442,10 @@ export class RyvvMobileApiClient {
 
   getActiveTrip() {
     return this.request<ActiveTripResponse>("/v1/trips/active");
+  }
+
+  getTripHistory(limit = 25) {
+    return this.request<{ trips: TripRecord[] }>(`/v1/trips/history?limit=${limit}`);
   }
 
   createTrip(input: Omit<CreateTripRequestInput, "idempotencyKey"> & { idempotencyKey?: string }) {

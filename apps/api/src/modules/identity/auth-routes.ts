@@ -446,6 +446,52 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
     });
   });
 
+  /** PATCH /v1/auth/me — Updates current authenticated user profile details */
+  app.patch("/v1/auth/me", { preHandler: [guards.requireAuth] }, async (request, reply) => {
+    const body = (request.body ?? {}) as { fullName?: unknown; email?: unknown };
+    const fullName =
+      typeof body.fullName === "string" && body.fullName.trim().length >= 2
+        ? body.fullName.trim().slice(0, 120)
+        : undefined;
+    const email =
+      typeof body.email === "string" && body.email.includes("@")
+        ? body.email.trim().toLowerCase().slice(0, 160)
+        : undefined;
+
+    if (!fullName && !email) {
+      return reply.code(400).send({
+        error: { code: "VALIDATION_ERROR", message: "Provide a valid fullName or email to update." }
+      });
+    }
+
+    const userId = request.authUser!.sub;
+    const [updated] = await db
+      .update(users)
+      .set({
+        ...(fullName ? { fullName } : {}),
+        ...(email ? { email } : {}),
+        updatedAt: new Date()
+      })
+      .where(eq(users.id, userId))
+      .returning();
+
+    if (!updated) {
+      return reply.code(404).send({
+        error: { code: "USER_NOT_FOUND", message: "User record not found." }
+      });
+    }
+
+    return reply.code(200).send({
+      id: updated.id,
+      role: updated.role,
+      phoneE164: updated.phoneE164,
+      email: updated.email,
+      fullName: updated.fullName,
+      phoneVerified: Boolean(updated.phoneVerifiedAt),
+      emailVerified: Boolean(updated.emailVerifiedAt)
+    });
+  });
+
   /**
    * DELETE /v1/auth/me — In-app account deletion (Apple App Store Guideline 5.1.1(v) compliance).
    * Soft-deletes user, revokes all active refresh sessions, and logs an immutable audit entry.
