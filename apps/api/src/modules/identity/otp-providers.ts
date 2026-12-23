@@ -94,7 +94,15 @@ class ResendEmailProvider implements OtpChannelProvider {
         from: this.from,
         to: [msg.target],
         subject: `Your RYVV verification code: ${msg.code}`,
-        html: `<p>Your RYVV verification code is <strong>${msg.code}</strong>.</p><p>It expires in ${msg.ttlMinutes} minutes. Never share this code.</p>`
+        html: `
+          <div style="font-family:Inter,system-ui,-apple-system,sans-serif;max-width:480px;margin:0 auto;padding:28px 24px;color:#071430;background:#ffffff;border:1px solid #e2eaf6;border-radius:16px">
+            <p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:0.08em;color:#0B4FD9;text-transform:uppercase">RYVV Security</p>
+            <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#071430">Your verification code</h2>
+            <p style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#334155">Use this 6-digit code to sign in to RYVV. It expires in ${msg.ttlMinutes} minutes.</p>
+            <div style="background:#eef4ff;border:1px solid #c5d5ee;border-radius:12px;padding:16px;text-align:center;font-family:monospace;font-size:30px;font-weight:800;letter-spacing:8px;color:#0B4FD9">${msg.code}</div>
+            <p style="margin:18px 0 0;font-size:12px;color:#64748b">Never share this code with anyone, including RYVV support. Ride your visions velocity.</p>
+          </div>
+        `
       })
     });
     if (!res.ok) {

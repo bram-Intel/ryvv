@@ -29,7 +29,7 @@ const envSchema = z.object({
   TERMII_API_KEY: z.string().optional(),
   TERMII_SENDER_ID: z.string().default("RYVV"),
   RESEND_API_KEY: z.string().optional(),
-  EMAIL_FROM: z.string().default("RYVV <no-reply@ryvv.app>"),
+  EMAIL_FROM: z.string().default("RYVV <no-reply@send.ryvv.net>"),
   R2_ACCOUNT_ID: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
