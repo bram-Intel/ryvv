@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "RYVV",
-    "slug": "ryvv-rider",
+    "slug": "ryvv",
     "scheme": "ryvv",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -53,8 +53,17 @@
     "experiments": {
       "typedRoutes": false
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/571ed786-4ade-4064-9a71-a373b7cb4998"
+    },
     "extra": {
-      "appRole": "RIDER"
+      "appRole": "RIDER",
+      "eas": {
+        "projectId": "571ed786-4ade-4064-9a71-a373b7cb4998"
+      }
     }
   }
 }
