@@ -198,17 +198,17 @@ export function OpsDashboard({
   };
 
   const handleToggleLoyaltyRate = async (drv: AdminDriverRow) => {
-    const nextBps = drv.loyaltyCommissionBps != null ? null : 800;
+    const nextBps = drv.loyaltyCommissionBps != null ? null : 750;
     setBusyKey(`loy:${drv.driverId}`);
     try {
       await updateDriverLoyaltyCommission(session.accessToken, drv.driverId, {
         loyaltyCommissionBps: nextBps,
-        loyaltyLabel: nextBps !== null ? "High-Performing Driver (8%)" : null
+        loyaltyLabel: nextBps !== null ? "Top-Rated Driver Loyalty (7.5%)" : null
       });
       showToast(
         "ok",
         nextBps !== null
-          ? `Loyalty rate (8%) enabled for ${drv.fullName ?? "driver"} (audit logged).`
+          ? `Loyalty rate (7.5%) enabled for ${drv.fullName ?? "driver"} (audit logged).`
           : `Loyalty override cleared for ${drv.fullName ?? "driver"} (audit logged).`
       );
       await loadAll();
@@ -680,20 +680,20 @@ export function OpsDashboard({
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {[
-                              { label: "Proposed 10% Std", std: "10", promo: "", pLabel: "" },
                               {
-                                label: "8% Intro Promo",
-                                std: "10",
-                                promo: "8",
-                                pLabel: "Introductory 8% Rate"
-                              },
-                              {
-                                label: "5% First 30d Promo",
+                                label: "5% First 30d Launch",
                                 std: "10",
                                 promo: "5",
                                 pLabel: "First 30 Days 5% Promo"
                               },
-                              { label: "12% Standard", std: "12", promo: "", pLabel: "" }
+                              {
+                                label: "7.5% Intro Phase",
+                                std: "10",
+                                promo: "7.5",
+                                pLabel: "Introductory 7.5% Rate"
+                              },
+                              { label: "10% Standard", std: "10", promo: "", pLabel: "" },
+                              { label: "12% Alt Std", std: "12", promo: "", pLabel: "" }
                             ].map((preset) => (
                               <button
                                 key={preset.label}
@@ -945,7 +945,7 @@ export function OpsDashboard({
                                 >
                                   {drv.loyaltyCommissionBps != null
                                     ? "Clear Loyalty"
-                                    : "8% Loyalty"}
+                                    : "7.5% Loyalty"}
                                 </button>
                                 {drv.status !== "APPROVED" && (
                                   <button
