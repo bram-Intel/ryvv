@@ -66,8 +66,17 @@
     "experiments": {
       "typedRoutes": false
     },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/6f9cd5a3-4b72-46b4-8c8b-c5f25cdc5e57"
+    },
     "extra": {
-      "appRole": "DRIVER"
+      "appRole": "DRIVER",
+      "eas": {
+        "projectId": "6f9cd5a3-4b72-46b4-8c8b-c5f25cdc5e57"
+      }
     }
   }
 }
