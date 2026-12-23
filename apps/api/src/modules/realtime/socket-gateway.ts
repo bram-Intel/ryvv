@@ -5,7 +5,6 @@ import {
   driverLocationPingSchema,
   type ClientToServerEvents,
   type DriverLocationBroadcastPayload,
-  type ResolvedTripPricingMode,
   type ServerToClientEvents,
   type TripOfferPayload,
   type TripStateUpdatePayload
@@ -30,17 +29,7 @@ export interface RealtimeGateway {
   ) => void;
   emitDriverTripRequest: (
     driverId: string,
-    payload: {
-      tripId: string;
-      pricingMode: ResolvedTripPricingMode;
-      pickupAddress: string;
-      dropoffAddress: string;
-      pickup: { lat: number; lng: number };
-      dropoff: { lat: number; lng: number };
-      proposedFareKobo: number;
-      distanceMeters: number;
-      expiresAtIso: string;
-    }
+    payload: Parameters<ServerToClientEvents["driver:trip:request"]>[0]
   ) => void;
   emitTripOfferReceived: (riderId: string, payload: TripOfferPayload) => void;
   emitTripOfferExpired: (riderId: string, tripId: string, offerId: string) => void;

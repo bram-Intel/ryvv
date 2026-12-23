@@ -54,6 +54,9 @@ export const trips = pgTable(
     proposedFareKobo: integer("proposed_fare_kobo").notNull(),
     agreedFareKobo: integer("agreed_fare_kobo"),
     finalFareKobo: integer("final_fare_kobo"),
+    /** Immutable snapshot of commission rate applied when this trip settled (prevents retroactive changes) */
+    appliedCommissionBps: integer("applied_commission_bps"),
+    appliedCommissionSource: varchar("applied_commission_source", { length: 32 }),
     platformCommissionKobo: integer("platform_commission_kobo"),
     stateLevyKobo: integer("state_levy_kobo"),
     driverNetKobo: integer("driver_net_kobo"),

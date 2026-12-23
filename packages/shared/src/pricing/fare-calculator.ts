@@ -48,10 +48,92 @@ export interface BidValidationResult {
   reason?: string;
 }
 
+export type CommissionRateSource = "STANDARD" | "PROMO" | "LOYALTY";
+
+export interface EffectiveCommissionInput {
+  categoryStandardBps: number;
+  promoCommissionBps?: number | null;
+  promoLabel?: string | null;
+  promoStartsAt?: Date | string | null;
+  promoEndsAt?: Date | string | null;
+  driverLoyaltyBps?: number | null;
+  driverLoyaltyLabel?: string | null;
+  now?: Date;
+}
+
+export interface EffectiveCommissionResult {
+  appliedCommissionBps: number;
+  source: CommissionRateSource;
+  label: string;
+}
+
 const BPS_DENOMINATOR = 10_000;
+const MAX_COMMISSION_BPS = 5_000; // Hard safety ceiling: 50%
 const MAX_SURGE_BPS = 30_000; // Hard safety cap: 3.0x surge max
 const DEFAULT_MIN_BID_RATIO_BPS = 7_500; // 75% of recommended fare
 const DEFAULT_ROUNDING_STEP_KOBO = 5_000; // ₦50 increments
+
+function clampCommissionBps(bps: number): number {
+  return Math.min(MAX_COMMISSION_BPS, Math.max(0, Math.round(bps)));
+}
+
+function toTimestampMs(value?: Date | string | null): number | null {
+  if (!value) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/**
+ * Resolves the effective driver commission rate for a ride.
+ * Always picks the lowest active eligible rate among category standard,
+ * active time-bound promo/introductory rate, and high-performing driver loyalty rate.
+ */
+export function resolveEffectiveCommissionBps(
+  input: EffectiveCommissionInput
+): EffectiveCommissionResult {
+  let best: EffectiveCommissionResult = {
+    appliedCommissionBps: clampCommissionBps(input.categoryStandardBps),
+    source: "STANDARD",
+    label: "Standard category rate"
+  };
+
+  const nowMs = (input.now ?? new Date()).getTime();
+  if (input.promoCommissionBps !== null && input.promoCommissionBps !== undefined) {
+    const startsMs = toTimestampMs(input.promoStartsAt);
+    const endsMs = toTimestampMs(input.promoEndsAt);
+    const afterStart = startsMs === null || nowMs >= startsMs;
+    const beforeEnd = endsMs === null || nowMs <= endsMs;
+
+    if (afterStart && beforeEnd) {
+      const promoBps = clampCommissionBps(input.promoCommissionBps);
+      if (promoBps < best.appliedCommissionBps) {
+        best = {
+          appliedCommissionBps: promoBps,
+          source: "PROMO",
+          label: input.promoLabel?.trim() || "Promotional commission"
+        };
+      }
+    }
+  }
+
+  if (input.driverLoyaltyBps !== null && input.driverLoyaltyBps !== undefined) {
+    const loyaltyBps = clampCommissionBps(input.driverLoyaltyBps);
+    if (loyaltyBps < best.appliedCommissionBps) {
+      best = {
+        appliedCommissionBps: loyaltyBps,
+        source: "LOYALTY",
+        label: input.driverLoyaltyLabel?.trim() || "High-performing driver loyalty"
+      };
+    }
+  }
+
+  return best;
+}
+
+export function formatCommissionPercent(bps: number): string {
+  const pct = bps / 100;
+  return `${Number.isInteger(pct) ? pct.toString() : pct.toFixed(2).replace(/0+$/, "")}%`;
+}
 
 function roundToStep(amountKobo: number, stepKobo: number): number {
   if (stepKobo <= 1) return Math.round(amountKobo);

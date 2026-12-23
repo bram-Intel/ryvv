@@ -70,23 +70,23 @@ export default async function TrackTripPage({
                 <Car className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <p className="text-sm font-semibold text-ink-primary">Verified RYVV Driver</p>
-                <p className="font-mono text-xs text-ink-muted">Toyota Corolla · Blue · KJA-49201</p>
+                <p className="text-sm font-semibold text-ink-primary">Driver Profile Preview</p>
+                <p className="font-mono text-xs text-ink-muted">Sample Vehicle · Blue Sedan · Lagos Demo</p>
               </div>
             </div>
-            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+            <span className="inline-flex items-center gap-1 text-xs font-semibold text-ink-accent">
               <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              KYC Active
+              Demo Preview
             </span>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-card border border-red-500/25 bg-red-500/10 p-4">
             <div>
               <p className="text-sm font-bold text-red-700 dark:text-red-300">
-                24/7 RYVV Safety Desk
+                Emergency Assistance
               </p>
               <p className="text-xs text-ink-secondary">
-                This tracking link expires automatically when the ride completes.
+                Live trip links are designed to expire automatically once a ride completes.
               </p>
             </div>
             <a

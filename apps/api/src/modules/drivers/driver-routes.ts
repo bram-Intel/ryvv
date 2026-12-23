@@ -564,6 +564,8 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
           isOnline: driverProfiles.isOnline,
           ratingAvg: driverProfiles.ratingAvg,
           completedTripsCount: driverProfiles.completedTripsCount,
+          loyaltyCommissionBps: driverProfiles.loyaltyCommissionBps,
+          loyaltyLabel: driverProfiles.loyaltyLabel,
           fullName: users.fullName,
           phoneE164: users.phoneE164,
           email: users.email,
@@ -742,6 +744,79 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
       });
 
       return reply.code(200).send({ driver: updated });
+    }
+  );
+
+  /**
+   * PATCH /v1/admin/drivers/:driverId/loyalty-commission
+   * Assigns or clears a reduced loyalty commission incentive for high-performing drivers (audit logged).
+   */
+  app.patch(
+    "/v1/admin/drivers/:driverId/loyalty-commission",
+    { preHandler: [guards.requireRoles("ADMIN", "FINANCE")] },
+    async (request, reply) => {
+      const params = z.object({ driverId: z.string().uuid() }).safeParse(request.params);
+      const body = z
+        .object({
+          loyaltyCommissionBps: z.number().int().min(0).max(5_000).nullable(),
+          loyaltyLabel: z.string().trim().max(80).nullable().optional()
+        })
+        .safeParse(request.body);
+
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid driver loyalty commission payload." }
+        });
+      }
+
+      const [existing] = await db
+        .select()
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, params.data.driverId))
+        .limit(1);
+
+      if (!existing) {
+        return reply.code(404).send({
+          error: { code: "DRIVER_NOT_FOUND", message: "Driver not found." }
+        });
+      }
+
+      const nextBps = body.data.loyaltyCommissionBps;
+      const nextLabel =
+        nextBps === null ? null : (body.data.loyaltyLabel ?? existing.loyaltyLabel ?? "High-performing driver loyalty");
+
+      const [updated] = await db
+        .update(driverProfiles)
+        .set({
+          loyaltyCommissionBps: nextBps,
+          loyaltyLabel: nextLabel,
+          updatedAt: new Date()
+        })
+        .where(eq(driverProfiles.id, existing.id))
+        .returning();
+
+      await recordAuditLog(db, {
+        actorUserId: request.authUser!.sub,
+        actorRole: request.authUser!.role,
+        action: "DRIVER_LOYALTY_COMMISSION_UPDATED",
+        resourceType: "driver_profile",
+        resourceId: existing.id,
+        beforeState: {
+          loyaltyCommissionBps: existing.loyaltyCommissionBps,
+          loyaltyLabel: existing.loyaltyLabel
+        },
+        afterState: {
+          loyaltyCommissionBps: updated!.loyaltyCommissionBps,
+          loyaltyLabel: updated!.loyaltyLabel
+        },
+        ipAddress: request.ip ?? null,
+        userAgent: request.headers["user-agent"] ?? null
+      });
+
+      return reply.code(200).send({
+        driver: updated,
+        note: "Applies to new rides only; previously completed trips remain unchanged."
+      });
     }
   );
 

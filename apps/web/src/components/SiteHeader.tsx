@@ -33,35 +33,41 @@ export function SiteHeader() {
         </Link>
 
         <nav aria-label="Primary" className="hidden items-center gap-7 md:flex">
-          <a
-            href="#ride"
+          <Link
+            href="/#ride"
             className="text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
             Ride
-          </a>
-          <a
-            href="#ecosystem"
+          </Link>
+          <Link
+            href="/#ecosystem"
             className="text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
-            Ecosystem
-          </a>
-          <a
-            href="#drive"
+            Roadmap
+          </Link>
+          <Link
+            href="/early-access?role=driver"
             className="text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
           >
             Drive
-          </a>
+          </Link>
+          <Link
+            href="/early-access?role=fleet"
+            className="text-sm font-medium text-ink-secondary transition-colors hover:text-ink-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary"
+          >
+            Fleet
+          </Link>
         </nav>
 
         <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
           <ThemeToggle />
-          <a
-            href="#download"
+          <Link
+            href="/early-access"
             className="ryvv-cta-gradient inline-flex min-h-[42px] items-center gap-1.5 whitespace-nowrap rounded-full px-4 text-xs font-semibold text-white shadow-sm transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas sm:min-h-[44px] sm:gap-2 sm:px-5 sm:text-sm"
           >
-            <span>Get RYVV</span>
+            <span>Early Access</span>
             <ArrowRight className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
-          </a>
+          </Link>
         </div>
       </div>
     </header>

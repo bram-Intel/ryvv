@@ -110,6 +110,11 @@ export interface TripRecord {
   recommendedFareKobo: number;
   proposedFareKobo: number;
   agreedFareKobo: number | null;
+  appliedCommissionBps?: number | null;
+  appliedCommissionSource?: string | null;
+  platformCommissionKobo?: number | null;
+  stateLevyKobo?: number | null;
+  driverNetKobo?: number | null;
   pickupPin: string | null;
   version: number;
   createdAt: string;

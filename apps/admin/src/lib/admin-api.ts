@@ -36,6 +36,10 @@ export interface AdminVehicleCategory {
   perMinuteKobo: number;
   minFareKobo: number;
   commissionBps: number;
+  promoCommissionBps?: number | null;
+  promoLabel?: string | null;
+  promoStartsAt?: string | null;
+  promoEndsAt?: string | null;
   minBidRatioBps: number;
 }
 
@@ -59,6 +63,8 @@ export interface AdminDriverRow {
   isOnline: boolean;
   ratingAvg: string;
   completedTripsCount: number;
+  loyaltyCommissionBps?: number | null;
+  loyaltyLabel?: string | null;
   fullName: string | null;
   phoneE164: string | null;
   email: string | null;
@@ -134,6 +140,50 @@ export async function toggleZonePricingMode(
     body: JSON.stringify({ pricingMode })
   });
   return parseJson<{ zone: { id: string; pricingMode: PricingMode } }>(res);
+}
+
+export async function updateCategoryCommission(
+  token: string,
+  zoneId: string,
+  categoryId: string,
+  payload: {
+    commissionBps: number;
+    promoCommissionBps: number | null;
+    promoLabel: string | null;
+    promoEndsAtIso: string | null;
+  }
+) {
+  const res = await fetch(
+    `/api/v1/admin/zones/${zoneId}/categories/${categoryId}/commission`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    }
+  );
+  return parseJson<{ category: AdminVehicleCategory; note: string }>(res);
+}
+
+export async function updateDriverLoyaltyCommission(
+  token: string,
+  driverId: string,
+  payload: {
+    loyaltyCommissionBps: number | null;
+    loyaltyLabel?: string | null;
+  }
+) {
+  const res = await fetch(`/api/v1/admin/drivers/${driverId}/loyalty-commission`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<{ driver: { id: string; loyaltyCommissionBps: number | null } }>(res);
 }
 
 export async function fetchDrivers(

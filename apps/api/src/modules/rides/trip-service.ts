@@ -23,6 +23,7 @@ import {
   computeSettlementSplit,
   getInitialMatchingStatus,
   haversineDistanceMeters,
+  resolveEffectiveCommissionBps,
   validateBidProposal,
   type AcceptTripOfferInput,
   type CreateTripRequestInput,
@@ -148,7 +149,58 @@ export class TripService {
     }
 
     const expiresAtIso = new Date(Date.now() + REQUEST_EXPIRY_SECONDS * 1_000).toISOString();
+
+    const [[zoneRow], [categoryRow], driverRows] = await Promise.all([
+      this.db
+        .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+        .from(serviceZones)
+        .where(eq(serviceZones.id, trip.zoneId))
+        .limit(1),
+      this.db
+        .select({
+          commissionBps: vehicleCategories.commissionBps,
+          promoCommissionBps: vehicleCategories.promoCommissionBps,
+          promoLabel: vehicleCategories.promoLabel,
+          promoStartsAt: vehicleCategories.promoStartsAt,
+          promoEndsAt: vehicleCategories.promoEndsAt
+        })
+        .from(vehicleCategories)
+        .where(eq(vehicleCategories.id, trip.categoryId))
+        .limit(1),
+      matched.length > 0
+        ? this.db
+            .select({
+              id: driverProfiles.id,
+              loyaltyCommissionBps: driverProfiles.loyaltyCommissionBps,
+              loyaltyLabel: driverProfiles.loyaltyLabel
+            })
+            .from(driverProfiles)
+            .where(inArray(driverProfiles.id, matched.map((m) => m.driverId)))
+        : Promise.resolve([])
+    ]);
+
+    const driverLoyaltyMap = new Map(driverRows.map((d) => [d.id, d]));
+    const now = new Date();
+    const stateLevyKobo = zoneRow?.stateLevyKobo ?? 0;
+
     for (const candidate of matched) {
+      const loyalty = driverLoyaltyMap.get(candidate.driverId);
+      const effective = resolveEffectiveCommissionBps({
+        categoryStandardBps: categoryRow?.commissionBps ?? 1_500,
+        promoCommissionBps: categoryRow?.promoCommissionBps,
+        promoLabel: categoryRow?.promoLabel,
+        promoStartsAt: categoryRow?.promoStartsAt,
+        promoEndsAt: categoryRow?.promoEndsAt,
+        driverLoyaltyBps: loyalty?.loyaltyCommissionBps,
+        driverLoyaltyLabel: loyalty?.loyaltyLabel,
+        now
+      });
+      const split = computeSettlementSplit(
+        trip.proposedFareKobo,
+        effective.appliedCommissionBps,
+        stateLevyKobo
+      );
+
       this.realtime.emitDriverTripRequest(candidate.driverId, {
         tripId: trip.id,
         pricingMode: trip.pricingMode,
@@ -158,7 +210,16 @@ export class TripService {
         dropoff: { lat: trip.dropoffLat, lng: trip.dropoffLng },
         proposedFareKobo: trip.proposedFareKobo,
         distanceMeters: trip.estimatedDistanceM,
-        expiresAtIso
+        expiresAtIso,
+        earningsBreakdown: {
+          grossFareKobo: trip.proposedFareKobo,
+          commissionBps: effective.appliedCommissionBps,
+          commissionSource: effective.source,
+          commissionLabel: effective.label,
+          platformCommissionKobo: split.platformCommissionKobo,
+          stateLevyKobo: split.stateLevyKobo,
+          driverNetKobo: split.driverNetKobo
+        }
       });
     }
 
@@ -490,19 +551,45 @@ export class TripService {
           .where(eq(serviceZones.id, trip.zoneId))
           .limit(1);
         const [category] = await this.db
-          .select({ commissionBps: vehicleCategories.commissionBps })
+          .select({
+            commissionBps: vehicleCategories.commissionBps,
+            promoCommissionBps: vehicleCategories.promoCommissionBps,
+            promoLabel: vehicleCategories.promoLabel,
+            promoStartsAt: vehicleCategories.promoStartsAt,
+            promoEndsAt: vehicleCategories.promoEndsAt
+          })
           .from(vehicleCategories)
           .where(eq(vehicleCategories.id, trip.categoryId))
           .limit(1);
-
-        const split = computeSettlementSplit(
-          offer.offeredFareKobo,
-          category?.commissionBps ?? 1_500,
-          zone?.stateLevyKobo ?? 0
-        );
+        const [driverRow] = await this.db
+          .select({
+            userId: driverProfiles.userId,
+            loyaltyCommissionBps: driverProfiles.loyaltyCommissionBps,
+            loyaltyLabel: driverProfiles.loyaltyLabel
+          })
+          .from(driverProfiles)
+          .where(eq(driverProfiles.id, offer.driverId))
+          .limit(1);
 
         assertTripTransition(trip.status, "ACCEPTED");
         const now = new Date();
+
+        const effectiveCommission = resolveEffectiveCommissionBps({
+          categoryStandardBps: category?.commissionBps ?? 1_500,
+          promoCommissionBps: category?.promoCommissionBps,
+          promoLabel: category?.promoLabel,
+          promoStartsAt: category?.promoStartsAt,
+          promoEndsAt: category?.promoEndsAt,
+          driverLoyaltyBps: driverRow?.loyaltyCommissionBps,
+          driverLoyaltyLabel: driverRow?.loyaltyLabel,
+          now
+        });
+
+        const split = computeSettlementSplit(
+          offer.offeredFareKobo,
+          effectiveCommission.appliedCommissionBps,
+          zone?.stateLevyKobo ?? 0
+        );
 
         // For WALLET trips, hold exact agreed fare in internal escrow BEFORE assigning driver
         if (trip.paymentMethod === "WALLET" && this.ledgerService) {
@@ -527,6 +614,8 @@ export class TripService {
             status: "ACCEPTED",
             driverId: offer.driverId,
             agreedFareKobo: offer.offeredFareKobo,
+            appliedCommissionBps: effectiveCommission.appliedCommissionBps,
+            appliedCommissionSource: effectiveCommission.source,
             platformCommissionKobo: split.platformCommissionKobo,
             stateLevyKobo: split.stateLevyKobo,
             driverNetKobo: split.driverNetKobo,
@@ -578,12 +667,6 @@ export class TripService {
         });
 
         await this.geoService.setDriverBusy(offer.driverId, true);
-
-        const [driverRow] = await this.db
-          .select({ userId: driverProfiles.userId })
-          .from(driverProfiles)
-          .where(eq(driverProfiles.id, offer.driverId))
-          .limit(1);
 
         this.realtime.emitTripStateUpdate(updatedTrip.id, riderId, driverRow?.userId ?? null, {
           tripId: updatedTrip.id,
@@ -650,20 +733,37 @@ export class TripService {
           .where(eq(serviceZones.id, trip.zoneId))
           .limit(1);
         const [category] = await this.db
-          .select({ commissionBps: vehicleCategories.commissionBps })
+          .select({
+            commissionBps: vehicleCategories.commissionBps,
+            promoCommissionBps: vehicleCategories.promoCommissionBps,
+            promoLabel: vehicleCategories.promoLabel,
+            promoStartsAt: vehicleCategories.promoStartsAt,
+            promoEndsAt: vehicleCategories.promoEndsAt
+          })
           .from(vehicleCategories)
           .where(eq(vehicleCategories.id, trip.categoryId))
           .limit(1);
 
+        assertTripTransition(trip.status, "ACCEPTED");
+        const now = new Date();
+
+        const effectiveCommission = resolveEffectiveCommissionBps({
+          categoryStandardBps: category?.commissionBps ?? 1_500,
+          promoCommissionBps: category?.promoCommissionBps,
+          promoLabel: category?.promoLabel,
+          promoStartsAt: category?.promoStartsAt,
+          promoEndsAt: category?.promoEndsAt,
+          driverLoyaltyBps: driver.loyaltyCommissionBps,
+          driverLoyaltyLabel: driver.loyaltyLabel,
+          now
+        });
+
         const agreedFareKobo = trip.proposedFareKobo;
         const split = computeSettlementSplit(
           agreedFareKobo,
-          category?.commissionBps ?? 1_500,
+          effectiveCommission.appliedCommissionBps,
           zone?.stateLevyKobo ?? 0
         );
-
-        assertTripTransition(trip.status, "ACCEPTED");
-        const now = new Date();
 
         // For WALLET trips, hold exact agreed fare in internal escrow BEFORE assigning driver
         if (trip.paymentMethod === "WALLET" && this.ledgerService) {
@@ -688,6 +788,8 @@ export class TripService {
             status: "ACCEPTED",
             driverId: driver.id,
             agreedFareKobo,
+            appliedCommissionBps: effectiveCommission.appliedCommissionBps,
+            appliedCommissionSource: effectiveCommission.source,
             platformCommissionKobo: split.platformCommissionKobo,
             stateLevyKobo: split.stateLevyKobo,
             driverNetKobo: split.driverNetKobo,

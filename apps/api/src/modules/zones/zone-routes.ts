@@ -29,6 +29,14 @@ const patchPricingModeBodySchema = z.object({
   pricingMode: z.enum(PRICING_MODES)
 });
 
+const patchCategoryCommissionBodySchema = z.object({
+  commissionBps: z.number().int().min(0).max(5_000),
+  promoCommissionBps: z.number().int().min(0).max(5_000).nullable().optional(),
+  promoLabel: z.string().trim().max(80).nullable().optional(),
+  promoStartsAtIso: z.string().datetime().nullable().optional(),
+  promoEndsAtIso: z.string().datetime().nullable().optional()
+});
+
 export interface ZoneRoutesDeps {
   db: RyvvDatabase;
   guards: ReturnType<typeof createAuthGuards>;
@@ -223,6 +231,136 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
       });
 
       return reply.code(200).send({ zone: updated });
+    }
+  );
+
+  /**
+   * PATCH /v1/admin/zones/:zoneId/categories/:categoryId/commission
+   * Updates category standard commission and optional time-bound promotional commission.
+   * Writes immutable audit_logs entry; never retroactively alters previously completed rides.
+   */
+  app.patch(
+    "/v1/admin/zones/:zoneId/categories/:categoryId/commission",
+    { preHandler: [guards.requireRoles("ADMIN", "FINANCE")] },
+    async (request, reply) => {
+      const params = z
+        .object({ zoneId: z.string().uuid(), categoryId: z.string().uuid() })
+        .safeParse(request.params);
+      const body = patchCategoryCommissionBodySchema.safeParse(request.body);
+
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid commission configuration payload.",
+            details: body.success ? undefined : body.error.flatten()
+          }
+        });
+      }
+
+      const [existing] = await db
+        .select()
+        .from(vehicleCategories)
+        .where(
+          and(
+            eq(vehicleCategories.id, params.data.categoryId),
+            eq(vehicleCategories.zoneId, params.data.zoneId)
+          )
+        )
+        .limit(1);
+
+      if (!existing) {
+        return reply.code(404).send({
+          error: { code: "CATEGORY_NOT_FOUND", message: "Vehicle category not found in this zone." }
+        });
+      }
+
+      const nextPromoBps =
+        body.data.promoCommissionBps === undefined
+          ? existing.promoCommissionBps
+          : body.data.promoCommissionBps;
+      const nextPromoLabel =
+        nextPromoBps === null
+          ? null
+          : body.data.promoLabel === undefined
+            ? existing.promoLabel
+            : body.data.promoLabel;
+      const nextPromoStartsAt =
+        nextPromoBps === null
+          ? null
+          : body.data.promoStartsAtIso === undefined
+            ? existing.promoStartsAt
+            : body.data.promoStartsAtIso
+              ? new Date(body.data.promoStartsAtIso)
+              : null;
+      const nextPromoEndsAt =
+        nextPromoBps === null
+          ? null
+          : body.data.promoEndsAtIso === undefined
+            ? existing.promoEndsAt
+            : body.data.promoEndsAtIso
+              ? new Date(body.data.promoEndsAtIso)
+              : null;
+
+      if (
+        nextPromoStartsAt &&
+        nextPromoEndsAt &&
+        nextPromoEndsAt.getTime() <= nextPromoStartsAt.getTime()
+      ) {
+        return reply.code(400).send({
+          error: {
+            code: "INVALID_PROMO_WINDOW",
+            message: "Promotional end date must be after the start date."
+          }
+        });
+      }
+
+      const now = new Date();
+      const [updated] = await db
+        .update(vehicleCategories)
+        .set({
+          commissionBps: body.data.commissionBps,
+          promoCommissionBps: nextPromoBps,
+          promoLabel: nextPromoLabel,
+          promoStartsAt: nextPromoStartsAt,
+          promoEndsAt: nextPromoEndsAt,
+          updatedAt: now
+        })
+        .where(eq(vehicleCategories.id, existing.id))
+        .returning();
+
+      await recordAuditLog(db, {
+        actorUserId: request.authUser!.sub,
+        actorRole: request.authUser!.role,
+        action: "CATEGORY_COMMISSION_UPDATED",
+        resourceType: "vehicle_category",
+        resourceId: existing.id,
+        beforeState: {
+          zoneId: existing.zoneId,
+          code: existing.code,
+          commissionBps: existing.commissionBps,
+          promoCommissionBps: existing.promoCommissionBps,
+          promoLabel: existing.promoLabel,
+          promoStartsAt: existing.promoStartsAt?.toISOString() ?? null,
+          promoEndsAt: existing.promoEndsAt?.toISOString() ?? null
+        },
+        afterState: {
+          zoneId: existing.zoneId,
+          code: existing.code,
+          commissionBps: updated!.commissionBps,
+          promoCommissionBps: updated!.promoCommissionBps,
+          promoLabel: updated!.promoLabel,
+          promoStartsAt: updated!.promoStartsAt?.toISOString() ?? null,
+          promoEndsAt: updated!.promoEndsAt?.toISOString() ?? null
+        },
+        ipAddress: request.ip ?? null,
+        userAgent: request.headers["user-agent"] ?? null
+      });
+
+      return reply.code(200).send({
+        category: updated,
+        note: "Applies to new rides only; previously completed trips remain unchanged."
+      });
     }
   );
 }

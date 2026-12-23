@@ -31,6 +31,9 @@ export const driverProfiles = pgTable(
       .notNull()
       .default("1.000"),
     completedTripsCount: integer("completed_trips_count").notNull().default(0),
+    /** Optional reduced commission in bps for high-performing loyalty drivers */
+    loyaltyCommissionBps: integer("loyalty_commission_bps"),
+    loyaltyLabel: varchar("loyalty_label", { length: 80 }),
     isOnline: boolean("is_online").notNull().default(false),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     approvedByUserId: uuid("approved_by_user_id").references(() => users.id),

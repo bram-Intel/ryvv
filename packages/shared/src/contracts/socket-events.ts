@@ -1,7 +1,18 @@
 import type { OfferStatus, ResolvedTripPricingMode } from "../constants/enums.js";
 import type { TripStatus } from "../fsm/trip-fsm.js";
 import type { GeoPoint } from "../geo/geo-utils.js";
+import type { CommissionRateSource } from "../pricing/fare-calculator.js";
 import type { DriverLocationPing } from "./trip-schemas.js";
+
+export interface DriverEarningsBreakdown {
+  grossFareKobo: number;
+  commissionBps: number;
+  commissionSource: CommissionRateSource;
+  commissionLabel: string;
+  platformCommissionKobo: number;
+  stateLevyKobo: number;
+  driverNetKobo: number;
+}
 
 export interface TripOfferPayload {
   offerId: string;
@@ -60,6 +71,7 @@ export interface ServerToClientEvents {
     proposedFareKobo: number;
     distanceMeters: number;
     expiresAtIso: string;
+    earningsBreakdown?: DriverEarningsBreakdown;
   }) => void;
   "system:error": (payload: { code: string; message: string }) => void;
 }

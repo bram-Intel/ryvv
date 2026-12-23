@@ -35,8 +35,8 @@ export default function HomePage() {
                 </h2>
               </div>
               <p className="max-w-sm text-sm text-ink-muted">
-                Designed around how Lagos and Abuja actually move — fair negotiation, airport runs,
-                and uncompromising safety.
+                Designed around how Lagos actually moves — transparent fare options, structured
+                onboarding, and built-in trip safety, with Abuja planned next.
               </p>
             </div>
           </Reveal>
@@ -53,32 +53,33 @@ export default function HomePage() {
                     City rides
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
-                    Fair-bid or upfront rides across Lekki, VI, Ikeja, Wuse II, and Maitama.
+                    Launching first with RYVV Go across Lekki, VI, Ikeja, and Yaba — with Abuja
+                    planned for Phase 2 expansion.
                   </p>
                   <ul className="mt-5 space-y-2.5 text-sm font-bold text-ink-primary">
                     <li>
-                      <a
-                        href="#download"
+                      <Link
+                        href="/early-access?role=rider"
                         className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
                       >
                         For Passengers <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                      </a>
+                      </Link>
                     </li>
                     <li>
-                      <a
-                        href="#drive"
+                      <Link
+                        href="/early-access?role=driver"
                         className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
                       >
                         For Drivers <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                      </a>
+                      </Link>
                     </li>
                     <li>
-                      <a
-                        href="#drive"
+                      <Link
+                        href="/early-access?role=fleet"
                         className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
                       >
                         For Fleet Owners <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                      </a>
+                      </Link>
                     </li>
                   </ul>
                 </div>
@@ -93,26 +94,27 @@ export default function HomePage() {
                 </div>
                 <div className="flex-1">
                   <h3 className="font-display text-2xl font-extrabold tracking-tight text-ink-primary">
-                    Airport &amp; Executive
+                    Airport &amp; Planned Tiers
                   </h3>
                   <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
-                    Reliable pickups from MMIA Lagos &amp; Nnamdi Azikiwe Airport with zero surge shocks.
+                    Seamless MMIA Lagos pickups launching alongside RYVV Go, with Comfort,
+                    Executive, and Abuja routes planned as we scale.
                   </p>
                   <ul className="mt-5 space-y-2.5 text-sm font-bold text-ink-primary">
                     <li>
-                      <a
-                        href="#download"
+                      <Link
+                        href="/early-access?role=rider"
                         className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
                       >
-                        Book Airport Pickup <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
-                      </a>
+                        Join Rider Waitlist <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
+                      </Link>
                     </li>
                     <li>
                       <a
                         href="#ecosystem"
                         className="inline-flex items-center gap-1 transition-colors hover:text-ink-accent"
                       >
-                        RYVV Flights (Coming Soon){" "}
+                        View Planned Categories{" "}
                         <ChevronRight className="h-4 w-4 text-brand-primary" aria-hidden="true" />
                       </a>
                     </li>
@@ -137,8 +139,9 @@ export default function HomePage() {
                     4-digit pickup PIN &amp; live WhatsApp route share.
                   </h3>
                   <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
-                    Every driver passes Lagos/Abuja document vetting with automated expiry checks.
-                    Share your live route with family in one tap — no app install needed.
+                    Built with structured driver onboarding, document verification, and automated
+                    expiry tracking. Share your live route link with family in one tap — no app
+                    install required.
                   </p>
                 </div>
               </div>
@@ -194,33 +197,34 @@ export default function HomePage() {
               Driving a fairer, safer way for Nigerian cities to move.
             </h2>
             <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-ink-secondary sm:text-base">
-              Built from the ground up for transparency — lower driver commissions, instant-refund
-              internal wallets, and zero hidden card holds.
+              Built from the ground up for transparency — clear driver earnings breakdowns,
+              flexible fair-ride pricing, and direct Cash or Paystack ride payments without hidden
+              card holds.
             </p>
 
             <dl className="mt-12 grid grid-cols-1 gap-8 sm:grid-cols-3">
               <div>
-                <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-primary sm:text-5xl">
-                  15%
+                <dt className="font-display text-4xl font-extrabold tracking-tight text-ink-primary sm:text-5xl">
+                  Lagos
                 </dt>
                 <dd className="mt-1.5 text-sm font-medium text-ink-muted">
-                  Transparent driver commission
+                  Initial launch market · Abuja planned
                 </dd>
               </div>
               <div>
                 <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-accent sm:text-5xl">
-                  1ms
+                  4-Digit
                 </dt>
                 <dd className="mt-1.5 text-sm font-medium text-ink-muted">
-                  Instant RYVV Wallet cancel refunds
+                  Pickup PIN &amp; live route sharing
                 </dd>
               </div>
               <div>
-                <dt className="font-display text-4xl font-extrabold tabular-nums tracking-tight text-ink-primary sm:text-5xl">
-                  24/7
+                <dt className="font-display text-4xl font-extrabold tracking-tight text-ink-primary sm:text-5xl">
+                  Clear
                 </dt>
                 <dd className="mt-1.5 text-sm font-medium text-ink-muted">
-                  Live SOS &amp; regulatory compliance
+                  Upfront fares &amp; transparent driver earnings
                 </dd>
               </div>
             </dl>
@@ -263,12 +267,14 @@ export default function HomePage() {
                 </div>
 
                 <h2 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                  Two dedicated apps. Zero compromises.
+                  Two dedicated apps. Early access now open.
                 </h2>
                 <p className="mt-3 max-w-xl text-sm leading-relaxed text-slate-300 sm:text-base">
-                  Download <strong className="text-white">RYVV</strong> for riders or{" "}
-                  <strong className="text-white">RYVV Driver</strong> with night-ready Midnight
-                  Runway mode, WhatsApp OTP login, and instant Paystack commission settlement.
+                  Register for early access to <strong className="text-white">RYVV</strong> for
+                  passengers or apply to onboard on{" "}
+                  <strong className="text-white">RYVV Driver</strong> — built with Midnight Runway
+                  night mode, itemized earnings breakdowns, and Cash &amp; Paystack ride payment
+                  support (settlement timings subject to provider terms).
                 </p>
 
                 <StoreBadges className="mt-7" />
@@ -286,7 +292,7 @@ export default function HomePage() {
                       className="h-auto w-full max-w-[155px] drop-shadow-[0_24px_30px_rgba(24,160,251,0.3)] sm:max-w-[210px]"
                     />
                     <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
-                      RYVV Go
+                      RYVV Go (Launch Tier)
                     </span>
                   </div>
                   <div
@@ -301,7 +307,7 @@ export default function HomePage() {
                       className="h-auto w-full max-w-[155px] drop-shadow-[0_24px_30px_rgba(11,79,217,0.45)] sm:max-w-[210px]"
                     />
                     <span className="mt-2 text-[11px] font-semibold tracking-wide text-slate-400">
-                      RYVV Executive
+                      RYVV Executive (Planned)
                     </span>
                   </div>
                 </div>
@@ -329,9 +335,23 @@ export default function HomePage() {
             </div>
           </div>
 
-          <p className="text-xs text-ink-muted">
-            © {new Date().getFullYear()} RYVV Mobility. Operating in Lagos &amp; Abuja.
-          </p>
+          <div className="flex flex-col items-start gap-2 sm:items-end">
+            <div className="flex flex-wrap items-center gap-4 text-xs font-semibold text-ink-secondary">
+              <Link href="/early-access?role=rider" className="hover:text-ink-accent">
+                Rider Early Access
+              </Link>
+              <Link href="/early-access?role=driver" className="hover:text-ink-accent">
+                Driver Registration
+              </Link>
+              <Link href="/early-access?role=fleet" className="hover:text-ink-accent">
+                Fleet Partners
+              </Link>
+            </div>
+            <p className="text-xs text-ink-muted">
+              © {new Date().getFullYear()} RYVV Technologies Limited. Launching first in Lagos,
+              Nigeria (Abuja planned).
+            </p>
+          </div>
         </div>
       </footer>
     </div>

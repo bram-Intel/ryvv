@@ -15,7 +15,13 @@ import {
   SlidersHorizontal,
   Users
 } from "lucide-react";
-import { formatNgnFromKobo, type DriverStatus, type PricingMode } from "@ryvv/shared";
+import {
+  formatCommissionPercent,
+  formatNgnFromKobo,
+  resolveEffectiveCommissionBps,
+  type DriverStatus,
+  type PricingMode
+} from "@ryvv/shared";
 import { RYVV_BRAND } from "@ryvv/ui-tokens";
 import {
   downloadDriverRegistryCsv,
@@ -25,9 +31,12 @@ import {
   fetchZones,
   runExpiredDocSweep,
   toggleZonePricingMode,
+  updateCategoryCommission,
+  updateDriverLoyaltyCommission,
   updateDriverStatus,
   type AdminDriverRow,
   type AdminSession,
+  type AdminVehicleCategory,
   type AdminZone,
   type FinanceSummary,
   type SystemHealth
@@ -61,6 +70,14 @@ export function OpsDashboard({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [editingCat, setEditingCat] = useState<{
+    zoneId: string;
+    category: AdminVehicleCategory;
+    standardPct: string;
+    promoPct: string;
+    promoLabel: string;
+    promoEndsDate: string;
+  } | null>(null);
 
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
@@ -100,6 +117,101 @@ export function OpsDashboard({
         prev.map((z) => (z.id === zone.id ? { ...z, pricingMode: nextMode } : z))
       );
       showToast("ok", `${zone.name} switched live to ${nextMode} mode (audit logged).`);
+    } catch (err) {
+      showToast("err", (err as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const openCommissionEditor = (zoneId: string, cat: AdminVehicleCategory) => {
+    setEditingCat({
+      zoneId,
+      category: cat,
+      standardPct: (cat.commissionBps / 100).toString(),
+      promoPct:
+        cat.promoCommissionBps != null ? (cat.promoCommissionBps / 100).toString() : "",
+      promoLabel: cat.promoLabel ?? "",
+      promoEndsDate: cat.promoEndsAt ? cat.promoEndsAt.slice(0, 10) : ""
+    });
+  };
+
+  const handleSaveCommission = async () => {
+    if (!editingCat) return;
+    const stdNum = Number(editingCat.standardPct);
+    if (!Number.isFinite(stdNum) || stdNum < 0 || stdNum > 50) {
+      showToast("err", "Standard commission must be between 0% and 50%.");
+      return;
+    }
+
+    const promoTrim = editingCat.promoPct.trim();
+    let promoBps: number | null = null;
+    if (promoTrim.length > 0) {
+      const promoNum = Number(promoTrim);
+      if (!Number.isFinite(promoNum) || promoNum < 0 || promoNum > 50) {
+        showToast("err", "Promotional commission must be between 0% and 50% (or leave blank).");
+        return;
+      }
+      promoBps = Math.round(promoNum * 100);
+    }
+
+    const promoEndsAtIso =
+      promoBps !== null && editingCat.promoEndsDate.trim()
+        ? `${editingCat.promoEndsDate.trim()}T23:59:59.000Z`
+        : null;
+
+    setBusyKey(`comm:${editingCat.category.id}`);
+    try {
+      const res = await updateCategoryCommission(
+        session.accessToken,
+        editingCat.zoneId,
+        editingCat.category.id,
+        {
+          commissionBps: Math.round(stdNum * 100),
+          promoCommissionBps: promoBps,
+          promoLabel: promoBps !== null ? editingCat.promoLabel.trim() || "Promotional Rate" : null,
+          promoEndsAtIso
+        }
+      );
+      setZones((prev) =>
+        prev.map((z) =>
+          z.id === editingCat.zoneId
+            ? {
+                ...z,
+                categories: z.categories.map((c) =>
+                  c.id === editingCat.category.id ? { ...c, ...res.category } : c
+                )
+              }
+            : z
+        )
+      );
+      setEditingCat(null);
+      showToast(
+        "ok",
+        `${editingCat.category.name} commission updated & audit-logged. Applies to new rides only — completed rides unaffected.`
+      );
+    } catch (err) {
+      showToast("err", (err as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleToggleLoyaltyRate = async (drv: AdminDriverRow) => {
+    const nextBps = drv.loyaltyCommissionBps != null ? null : 800;
+    setBusyKey(`loy:${drv.driverId}`);
+    try {
+      await updateDriverLoyaltyCommission(session.accessToken, drv.driverId, {
+        loyaltyCommissionBps: nextBps,
+        loyaltyLabel: nextBps !== null ? "High-Performing Driver (8%)" : null
+      });
+      showToast(
+        "ok",
+        nextBps !== null
+          ? `Loyalty rate (8%) enabled for ${drv.fullName ?? "driver"} (audit logged).`
+          : `Loyalty override cleared for ${drv.fullName ?? "driver"} (audit logged).`
+      );
+      await loadAll();
     } catch (err) {
       showToast("err", (err as Error).message);
     } finally {
@@ -347,7 +459,7 @@ export function OpsDashboard({
                   {
                     label: "Platform Commission Revenue",
                     value: formatNgnFromKobo(finance?.platformRevenueKobo ?? 0),
-                    sub: "RYVV 15%–18% net cut"
+                    sub: "Admin-configurable per category"
                   },
                   {
                     label: "Lagos Road Levy Payable",
@@ -355,9 +467,9 @@ export function OpsDashboard({
                     sub: "₦20 flat per completed Lagos trip"
                   },
                   {
-                    label: "Active Wallet Escrow Held",
+                    label: "Trip Escrow Holding",
                     value: formatNgnFromKobo(finance?.tripEscrowHeldKobo ?? 0),
-                    sub: "Instant 1ms cancel-refund pool"
+                    sub: "Reconciled double-entry pool"
                   },
                   {
                     label: "Paystack Clearing Inflow",
@@ -491,38 +603,213 @@ export function OpsDashboard({
                             <th className="pb-2.5 font-semibold">Per min</th>
                             <th className="pb-2.5 font-semibold">Min fare</th>
                             <th className="pb-2.5 font-semibold">Commission</th>
+                            <th className="pb-2.5 font-semibold">Active Promo</th>
                             <th className="pb-2.5 font-semibold">Bid Floor</th>
+                            <th className="pb-2.5 text-right font-semibold">Controls</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-line-subtle">
                           {[...zone.categories]
                             .sort((a, b) => a.baseFareKobo - b.baseFareKobo)
-                            .map((cat) => (
-                              <tr key={cat.id} className="text-ink-primary">
-                                <td className="py-3 font-display font-bold">{cat.name}</td>
-                                <td className="py-3 tabular-nums">
-                                  {formatNgnFromKobo(cat.baseFareKobo)}
-                                </td>
-                                <td className="py-3 tabular-nums">
-                                  {formatNgnFromKobo(cat.perKmKobo)}
-                                </td>
-                                <td className="py-3 tabular-nums">
-                                  {formatNgnFromKobo(cat.perMinuteKobo)}
-                                </td>
-                                <td className="py-3 font-semibold tabular-nums">
-                                  {formatNgnFromKobo(cat.minFareKobo)}
-                                </td>
-                                <td className="py-3 tabular-nums">
-                                  {(cat.commissionBps / 100).toFixed(0)}%
-                                </td>
-                                <td className="py-3 tabular-nums text-ink-accent">
-                                  {(cat.minBidRatioBps / 100).toFixed(0)}% of rec.
-                                </td>
-                              </tr>
-                            ))}
+                            .map((cat) => {
+                              const eff = resolveEffectiveCommissionBps({
+                                categoryStandardBps: cat.commissionBps,
+                                promoCommissionBps: cat.promoCommissionBps,
+                                promoLabel: cat.promoLabel,
+                                promoStartsAt: cat.promoStartsAt,
+                                promoEndsAt: cat.promoEndsAt
+                              });
+                              return (
+                                <tr key={cat.id} className="text-ink-primary">
+                                  <td className="py-3 font-display font-bold">{cat.name}</td>
+                                  <td className="py-3 tabular-nums">
+                                    {formatNgnFromKobo(cat.baseFareKobo)}
+                                  </td>
+                                  <td className="py-3 tabular-nums">
+                                    {formatNgnFromKobo(cat.perKmKobo)}
+                                  </td>
+                                  <td className="py-3 tabular-nums">
+                                    {formatNgnFromKobo(cat.perMinuteKobo)}
+                                  </td>
+                                  <td className="py-3 font-semibold tabular-nums">
+                                    {formatNgnFromKobo(cat.minFareKobo)}
+                                  </td>
+                                  <td className="py-3 font-semibold tabular-nums">
+                                    {formatCommissionPercent(cat.commissionBps)}
+                                  </td>
+                                  <td className="py-3">
+                                    {eff.source === "PROMO" ? (
+                                      <span className="inline-flex rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                                        {formatCommissionPercent(eff.appliedCommissionBps)} ·{" "}
+                                        {eff.label}
+                                      </span>
+                                    ) : (
+                                      <span className="text-ink-muted">None</span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 tabular-nums text-ink-accent">
+                                    {(cat.minBidRatioBps / 100).toFixed(0)}% of rec.
+                                  </td>
+                                  <td className="py-3 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => openCommissionEditor(zone.id, cat)}
+                                      className="inline-flex min-h-[32px] items-center rounded-full border border-line-brand bg-tint px-3 text-[11px] font-bold text-ink-accent transition-colors hover:bg-brand-primary hover:text-white"
+                                    >
+                                      Edit Rate
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
                         </tbody>
                       </table>
                     </div>
+
+                    {editingCat && editingCat.zoneId === zone.id && (
+                      <div className="mt-4 rounded-card border border-line-brand bg-canvas p-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="font-display text-sm font-extrabold text-ink-primary">
+                              Configure Commission · {editingCat.category.name}
+                            </p>
+                            <p className="text-[11px] text-ink-muted">
+                              Audit-logged immediately. Applies to new rides only — completed trips
+                              retain their locked historical snapshot.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {[
+                              { label: "Proposed 10% Std", std: "10", promo: "", pLabel: "" },
+                              {
+                                label: "8% Intro Promo",
+                                std: "10",
+                                promo: "8",
+                                pLabel: "Introductory 8% Rate"
+                              },
+                              {
+                                label: "5% First 30d Promo",
+                                std: "10",
+                                promo: "5",
+                                pLabel: "First 30 Days 5% Promo"
+                              },
+                              { label: "12% Standard", std: "12", promo: "", pLabel: "" }
+                            ].map((preset) => (
+                              <button
+                                key={preset.label}
+                                type="button"
+                                onClick={() =>
+                                  setEditingCat((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          standardPct: preset.std,
+                                          promoPct: preset.promo,
+                                          promoLabel: preset.pLabel
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="rounded-full border border-line-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:border-brand-primary hover:text-ink-accent"
+                              >
+                                {preset.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="mt-4 grid gap-3 sm:grid-cols-4">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-secondary">
+                              Standard Rate (%)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="50"
+                              value={editingCat.standardPct}
+                              onChange={(e) =>
+                                setEditingCat((prev) =>
+                                  prev ? { ...prev, standardPct: e.target.value } : prev
+                                )
+                              }
+                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs font-semibold text-ink-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-secondary">
+                              Promo Rate % (Optional)
+                            </label>
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="50"
+                              placeholder="Blank = none"
+                              value={editingCat.promoPct}
+                              onChange={(e) =>
+                                setEditingCat((prev) =>
+                                  prev ? { ...prev, promoPct: e.target.value } : prev
+                                )
+                              }
+                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs font-semibold text-ink-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-secondary">
+                              Promo Label
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="e.g., First 30 Days 5%"
+                              value={editingCat.promoLabel}
+                              onChange={(e) =>
+                                setEditingCat((prev) =>
+                                  prev ? { ...prev, promoLabel: e.target.value } : prev
+                                )
+                              }
+                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs text-ink-primary"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-ink-secondary">
+                              Promo End Date (Optional)
+                            </label>
+                            <input
+                              type="date"
+                              value={editingCat.promoEndsDate}
+                              onChange={(e) =>
+                                setEditingCat((prev) =>
+                                  prev ? { ...prev, promoEndsDate: e.target.value } : prev
+                                )
+                              }
+                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs text-ink-primary"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingCat(null)}
+                            className="min-h-[36px] rounded-full border border-line-subtle px-4 text-xs font-semibold text-ink-secondary hover:text-ink-primary"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyKey === `comm:${editingCat.category.id}`}
+                            onClick={() => void handleSaveCommission()}
+                            className="ryvv-cta-gradient min-h-[36px] rounded-full px-5 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
+                          >
+                            {busyKey === `comm:${editingCat.category.id}`
+                              ? "Saving..."
+                              : "Save & Audit Log"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Dynamic Regulatory KYC Checklist */}
                     <div className="mt-5 border-t border-line-subtle pt-4">
@@ -639,10 +926,27 @@ export function OpsDashboard({
                               </span>
                             </td>
                             <td className="px-4 py-3.5 tabular-nums text-ink-secondary">
-                              {drv.completedTripsCount} trips · ★ {Number(drv.ratingAvg).toFixed(2)}
+                              <div>
+                                {drv.completedTripsCount} trips · ★ {Number(drv.ratingAvg).toFixed(2)}
+                              </div>
+                              {drv.loyaltyCommissionBps != null && (
+                                <span className="mt-1 inline-flex rounded-full bg-tint px-2 py-0.5 text-[10px] font-bold text-ink-accent">
+                                  Loyalty {formatCommissionPercent(drv.loyaltyCommissionBps)}
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-3.5 text-right">
                               <div className="inline-flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `loy:${drv.driverId}`}
+                                  onClick={() => void handleToggleLoyaltyRate(drv)}
+                                  className="inline-flex min-h-[34px] items-center rounded-full border border-line-brand bg-tint px-3 text-[11px] font-semibold text-ink-accent hover:bg-brand-primary hover:text-white disabled:opacity-50"
+                                >
+                                  {drv.loyaltyCommissionBps != null
+                                    ? "Clear Loyalty"
+                                    : "8% Loyalty"}
+                                </button>
                                 {drv.status !== "APPROVED" && (
                                   <button
                                     type="button"

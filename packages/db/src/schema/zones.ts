@@ -59,6 +59,11 @@ export const vehicleCategories = pgTable(
     perMinuteKobo: integer("per_minute_kobo").notNull(),
     minFareKobo: integer("min_fare_kobo").notNull(),
     commissionBps: integer("commission_bps").notNull().default(1_500),
+    /** Optional time-bound promotional/introductory commission rate in bps (e.g., 500 = 5%, 800 = 8%) */
+    promoCommissionBps: integer("promo_commission_bps"),
+    promoLabel: varchar("promo_label", { length: 80 }),
+    promoStartsAt: timestamp("promo_starts_at", { withTimezone: true }),
+    promoEndsAt: timestamp("promo_ends_at", { withTimezone: true }),
     minBidRatioBps: integer("min_bid_ratio_bps").notNull().default(7_500),
     surgeBps: integer("surge_bps").notNull().default(10_000),
     seatCapacity: integer("seat_capacity").notNull().default(4),

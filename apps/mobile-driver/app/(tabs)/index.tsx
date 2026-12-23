@@ -21,7 +21,9 @@ import {
   ShieldAlert
 } from "lucide-react-native";
 import {
+  formatCommissionPercent,
   formatNgnFromKobo,
+  type DriverEarningsBreakdown,
   type ResolvedTripPricingMode,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
@@ -53,6 +55,7 @@ interface IncomingTripRequest {
   proposedFareKobo: number;
   distanceMeters: number;
   expiresAtIso: string;
+  earningsBreakdown?: DriverEarningsBreakdown;
 }
 
 const COUNTER_DELTAS_KOBO = [0, 30_000, 50_000, 100_000] as const;
@@ -326,7 +329,7 @@ export default function DriverDispatchScreen() {
       void fire();
       return;
     }
-    Alert.alert("Send Driver Emergency SOS?", "Immediately alerts RYVV 24/7 Safety Operations.", [
+    Alert.alert("Send Driver Emergency SOS?", "Immediately alerts RYVV Safety Operations.", [
       { text: "Cancel", style: "cancel" },
       { text: "Send SOS", style: "destructive", onPress: () => void fire() }
     ]);
@@ -349,7 +352,7 @@ export default function DriverDispatchScreen() {
           <View>
             <Text style={[styles.title, { color: theme.text.primary }]}>RYVV Driver</Text>
             <Text style={[styles.sub, { color: theme.text.muted }]}>
-              {profile?.zone?.name ?? "Lagos & Abuja Partner"}
+              {profile?.zone?.name ?? "Lagos Launch Partner"}
             </Text>
           </View>
 
@@ -517,6 +520,60 @@ export default function DriverDispatchScreen() {
                   />
                 </View>
 
+                {activeTrip.driverNetKobo != null ? (
+                  <View
+                    style={[
+                      styles.breakdownBox,
+                      { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                    ]}
+                  >
+                    <View style={styles.breakdownRow}>
+                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                        Gross Fare
+                      </Text>
+                      <Text style={[styles.breakdownVal, { color: theme.text.primary }]}>
+                        {formatNgnFromKobo(
+                          activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo
+                        )}
+                      </Text>
+                    </View>
+                    <View style={styles.breakdownRow}>
+                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                        Platform Commission{" "}
+                        {activeTrip.appliedCommissionBps != null
+                          ? `(${formatCommissionPercent(activeTrip.appliedCommissionBps)})`
+                          : ""}
+                      </Text>
+                      <Text style={[styles.breakdownVal, { color: theme.semantic.warningText }]}>
+                        -{formatNgnFromKobo(activeTrip.platformCommissionKobo ?? 0)}
+                      </Text>
+                    </View>
+                    <View style={styles.breakdownRow}>
+                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                        State Levy &amp; Taxes
+                      </Text>
+                      <Text style={[styles.breakdownVal, { color: theme.text.muted }]}>
+                        -{formatNgnFromKobo(activeTrip.stateLevyKobo ?? 0)}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.breakdownNetRow,
+                        { borderTopColor: theme.border.subtle }
+                      ]}
+                    >
+                      <Text style={[styles.breakdownNetLabel, { color: theme.text.primary }]}>
+                        Your Estimated Net
+                      </Text>
+                      <Text
+                        style={[styles.breakdownNetVal, { color: theme.semantic.successText }]}
+                      >
+                        {formatNgnFromKobo(activeTrip.driverNetKobo)}
+                      </Text>
+                    </View>
+                  </View>
+                ) : null}
+
                 {activeTrip.status === "ACCEPTED" ? (
                   <View style={styles.fsmStack}>
                     <RyvvButton
@@ -622,6 +679,56 @@ export default function DriverDispatchScreen() {
                           To: {req.dropoffAddress}
                         </Text>
                       </View>
+
+                      {req.earningsBreakdown ? (
+                        <View
+                          style={[
+                            styles.breakdownBox,
+                            { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                          ]}
+                        >
+                          <View style={styles.breakdownRow}>
+                            <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                              Commission ({formatCommissionPercent(req.earningsBreakdown.commissionBps)}
+                              {req.earningsBreakdown.commissionSource !== "STANDARD"
+                                ? ` · ${req.earningsBreakdown.commissionSource}`
+                                : ""}
+                              )
+                            </Text>
+                            <Text
+                              style={[styles.breakdownVal, { color: theme.semantic.warningText }]}
+                            >
+                              -{formatNgnFromKobo(req.earningsBreakdown.platformCommissionKobo)}
+                            </Text>
+                          </View>
+                          <View style={styles.breakdownRow}>
+                            <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                              State Levy / Taxes
+                            </Text>
+                            <Text style={[styles.breakdownVal, { color: theme.text.muted }]}>
+                              -{formatNgnFromKobo(req.earningsBreakdown.stateLevyKobo)}
+                            </Text>
+                          </View>
+                          <View
+                            style={[
+                              styles.breakdownNetRow,
+                              { borderTopColor: theme.border.subtle }
+                            ]}
+                          >
+                            <Text style={[styles.breakdownNetLabel, { color: theme.text.primary }]}>
+                              Estimated Net Earnings
+                            </Text>
+                            <Text
+                              style={[
+                                styles.breakdownNetVal,
+                                { color: theme.semantic.successText }
+                              ]}
+                            >
+                              {formatNgnFromKobo(req.earningsBreakdown.driverNetKobo)}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : null}
 
                       {req.pricingMode === "BIDDING" ? (
                         <View style={styles.counterBlock}>
@@ -762,5 +869,28 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  counterChipText: { fontSize: 13, fontWeight: "800" }
+  counterChipText: { fontSize: 13, fontWeight: "800" },
+  breakdownBox: {
+    borderRadius: RYVV_RADII.input,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6
+  },
+  breakdownRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center"
+  },
+  breakdownLabel: { fontSize: 12, fontWeight: "500" },
+  breakdownVal: { fontSize: 12, fontWeight: "700" },
+  breakdownNetRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    borderTopWidth: 1,
+    paddingTop: 6,
+    marginTop: 2
+  },
+  breakdownNetLabel: { fontSize: 13, fontWeight: "800" },
+  breakdownNetVal: { fontSize: 15, fontWeight: "900" }
 });

@@ -54,7 +54,7 @@ const CITY_PRESETS: Record<"lagos" | "abuja", CityPreset> = {
   },
   abuja: {
     slug: "abuja",
-    label: "Abuja",
+    label: "Abuja (Planned)",
     shortName: "Abuja",
     avgSpeedMps: 10.55,
     rule: {
@@ -86,28 +86,31 @@ interface EstimateItem {
 
 const TIER_VISUALS: Record<
   string,
-  { img: string; desc: string; etaMin: number; tag: string; seats: number }
+  { img: string; desc: string; etaMin: number; tag: string; seats: number; launchLive: boolean }
 > = {
   ECONOMY: {
     img: "/fleet/go.webp",
     desc: "Everyday rides",
     etaMin: 2,
-    tag: "FAIR BID",
-    seats: 4
+    tag: "LAUNCH TIER",
+    seats: 4,
+    launchLive: true
   },
   COMFORT: {
     img: "/fleet/comfort.webp",
-    desc: "AC sedans",
+    desc: "AC sedans · Planned",
     etaMin: 4,
-    tag: "FASTEST",
-    seats: 4
+    tag: "PLANNED",
+    seats: 4,
+    launchLive: false
   },
   EXECUTIVE: {
     img: "/fleet/executive.webp",
-    desc: "Luxury & airport",
+    desc: "Executive · Planned",
     etaMin: 5,
-    tag: "EXECUTIVE",
-    seats: 4
+    tag: "PLANNED",
+    seats: 4,
+    launchLive: false
   }
 };
 
@@ -317,9 +320,16 @@ export function HeroExperience() {
           </h1>
 
           <p className="mt-4 max-w-lg text-sm leading-relaxed text-ink-secondary sm:text-base">
-            Set your fair fare or ride upfront across {preset.shortName} — backed by state-vetted
-            drivers, 4-digit pickup PINs, and instant-refund wallets.
+            Launching first in <strong className="font-semibold text-ink-primary">Lagos</strong>{" "}
+            with Abuja planned — set a fair fare or ride upfront with structured driver onboarding,
+            4-digit pickup PINs, and transparent Cash or Paystack payments.
           </p>
+
+          {city === "abuja" && (
+            <p className="mt-2.5 inline-flex w-fit items-center gap-1.5 rounded-full border border-line-brand bg-tint px-3 py-1 text-xs font-semibold text-ink-accent">
+              Abuja expansion preview · Launching after Lagos commercial rollout
+            </p>
+          )}
 
           {/* Bespoke RYVV Unified Route Card with Custom LocationPicker Popovers & Swap Button */}
           <div className="relative mt-6 max-w-md rounded-card border border-line-strong bg-elevated p-2 shadow-xl shadow-brand-primary/5">
@@ -371,20 +381,24 @@ export function HeroExperience() {
           {/* Primary Actions */}
           <div className="mt-6 flex flex-wrap items-center gap-4">
             <a
-              href="#download"
+              href="/early-access?role=rider"
               className="ryvv-cta-gradient inline-flex min-h-[48px] items-center gap-2 rounded-full px-7 text-sm font-semibold text-white shadow-lg shadow-brand-primary/25 transition-transform active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary focus-visible:ring-offset-2 focus-visible:ring-offset-canvas"
             >
-              <span>Book {activeTier.name}</span>
+              <span>Join Early Access</span>
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </a>
             <a
-              href="#drive"
+              href="/early-access?role=driver"
               className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-ink-primary underline decoration-line-strong underline-offset-4 transition-colors hover:text-ink-accent hover:decoration-brand-primary"
             >
-              <span>Drive &amp; earn with RYVV</span>
+              <span>Register to drive with RYVV</span>
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </a>
           </div>
+          <p className="mt-3 text-xs text-ink-muted">
+            Interactive fare demonstration only — live commercial bookings open after Lagos launch
+            authorization.
+          </p>
         </div>
 
         {/* RIGHT COLUMN — Interactive Mobile Device Peek Seated Flush on Hero Bottom */}
@@ -401,8 +415,11 @@ export function HeroExperience() {
                 <span className="text-[10px] font-semibold text-ink-muted">5G</span>
               </div>
 
-              <div className="flex justify-center pt-2">
+              <div className="flex flex-col items-center gap-1.5 pt-2">
                 <span className="h-1 w-10 rounded-full bg-line-strong" aria-hidden="true" />
+                <span className="rounded-full bg-tint px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-accent">
+                  Fare Estimator Demo
+                </span>
               </div>
 
               {/* Filter Pills */}
@@ -469,7 +486,13 @@ export function HeroExperience() {
                             <span className="truncate font-display text-[13px] font-bold text-ink-primary sm:text-sm">
                               {tier.name}
                             </span>
-                            <span className="shrink-0 rounded bg-brand-primary px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-white">
+                            <span
+                              className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold tracking-wide ${
+                                vis.launchLive
+                                  ? "bg-brand-primary text-white"
+                                  : "bg-surface text-ink-muted ring-1 ring-line-subtle"
+                              }`}
+                            >
                               {vis.tag}
                             </span>
                           </div>
@@ -503,7 +526,9 @@ export function HeroExperience() {
               <div className="mx-3 mt-3 flex items-center justify-between rounded-card border border-line-brand bg-surface px-3 py-2.5 sm:mx-4 sm:px-3.5">
                 <div>
                   <p className="text-[11px] font-semibold text-ink-muted">
-                    {activeTier.pricingMode === "BIDDING" ? "Your Fair Offer" : "Upfront Fixed Price"}
+                    {activeTier.pricingMode === "BIDDING"
+                      ? `Demo Offer · ${activeTier.name}`
+                      : `Illustrative Fare · ${activeTier.name}`}
                   </p>
                   <p className="font-display text-base font-extrabold tabular-nums text-ink-accent">
                     {formatNgnFromKobo(proposedOfferKobo)}

@@ -4,61 +4,61 @@ import { Users } from "lucide-react";
 const SUPER_APP_STACK = [
   {
     name: "RYVV Go",
-    eta: "2 min",
+    eta: "Launch Tier",
     seats: "4",
-    desc: "Everyday fair-bid city rides",
-    price: "₦3,900",
-    badge: "LIVE NOW",
+    desc: "Standard city rides · Lagos first",
+    price: "Launch Tier",
+    badge: "PHASE 1",
     live: true,
     img: "/fleet/go.webp"
   },
   {
     name: "RYVV Comfort",
-    eta: "4 min",
+    eta: "Planned",
     seats: "4",
     desc: "Spacious AC sedans",
-    price: "₦5,550",
-    badge: "LIVE NOW",
-    live: true,
+    price: "Planned",
+    badge: "PLANNED",
+    live: false,
     img: "/fleet/comfort.webp"
   },
   {
     name: "RYVV Executive",
-    eta: "5 min",
+    eta: "Planned",
     seats: "4",
     desc: "Business & airport rides",
-    price: "₦8,650",
-    badge: "LIVE NOW",
-    live: true,
+    price: "Planned",
+    badge: "PLANNED",
+    live: false,
     img: "/fleet/executive.webp"
   },
   {
     name: "RYVV Delivery",
-    eta: "Same-day",
+    eta: "Roadmap",
     seats: "Box",
     desc: "Fast urban courier bikes",
     price: "Coming Soon",
-    badge: "NEXT",
+    badge: "PLANNED",
     live: false,
     img: "/fleet/delivery.webp"
   },
   {
     name: "RYVV Flights",
-    eta: "Instant",
+    eta: "Roadmap",
     seats: "Air",
     desc: "Domestic & global flight booking",
     price: "Coming Soon",
-    badge: "NEXT",
+    badge: "PLANNED",
     live: false,
     img: "/fleet/flights.webp"
   },
   {
     name: "RYVV Logistics",
-    eta: "Fleet",
+    eta: "Roadmap",
     seats: "Van",
     desc: "Cargo vans & business freight",
     price: "Coming Soon",
-    badge: "NEXT",
+    badge: "PLANNED",
     live: false,
     img: "/fleet/logistics.webp"
   }
@@ -100,8 +100,8 @@ export function VelocityCutoutBand() {
             More than just a ride.
           </h2>
           <p className="mt-3 text-sm leading-relaxed text-blue-100 sm:text-base">
-            Launching with RYVV Ride in Lagos and Abuja — with Delivery, Flights, and Logistics
-            engineered directly into the same account as we scale.
+            Launching first with RYVV Go (Standard) in Lagos — with Abuja, Comfort, Executive,
+            Delivery, Flights, and Logistics planned on the same platform as we expand.
           </p>
         </div>
 

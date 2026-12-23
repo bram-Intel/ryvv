@@ -1,12 +1,16 @@
 import crypto from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+  and,
+  auditLogs,
   createDbConnection,
+  desc,
   driverProfiles,
   eq,
   runMigrations,
   seedDatabase,
-  serviceZones
+  serviceZones,
+  trips
 } from "@ryvv/db";
 import { buildApp } from "./app.js";
 
@@ -430,5 +434,124 @@ describe("Phase 4 Live Integration (Double-Entry Ledger, Instant Wallet Escrow/R
     expect(summary.tripEscrowHeldKobo).toBe(0);
     expect(summary.platformRevenueKobo).toBeGreaterThan(0);
     expect(summary.stateLevyPayableKobo).toBeGreaterThanOrEqual(4_000);
+  });
+
+  it("supports admin-configurable standard/promo commissions with audit logs and zero retroactive impact on completed trips", async () => {
+    const riderAuth = await loginViaEmailOtp(`p4-comm-rider-${Date.now()}@ryvv.test`, "RIDER");
+    const driver = await createApprovedOnlineDriver("comm");
+
+    // 1. Admin configures proposed 10% standard + 8% introductory promo -> verified in audit_logs
+    const setPromoRes = await app.inject({
+      method: "PATCH",
+      url: `/v1/admin/zones/${lagosZoneId}/categories/${economyCategoryId}/commission`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        commissionBps: 1_000,
+        promoCommissionBps: 800,
+        promoLabel: "Introductory 8% Rate",
+        promoEndsAtIso: new Date(Date.now() + 7 * 86_400_000).toISOString()
+      }
+    });
+    expect(setPromoRes.statusCode).toBe(200);
+    const updatedCat = setPromoRes.json<{
+      category: { commissionBps: number; promoCommissionBps: number };
+    }>().category;
+    expect(updatedCat.commissionBps).toBe(1_000);
+    expect(updatedCat.promoCommissionBps).toBe(800);
+
+    // 2. Complete a CASH trip under the active 8% promo -> immutable snapshot recorded
+    const tripRes = await app.inject({
+      method: "POST",
+      url: "/v1/trips",
+      headers: { authorization: `Bearer ${riderAuth.accessToken}` },
+      payload: {
+        idempotencyKey: crypto.randomUUID(),
+        vehicleCategoryId: economyCategoryId,
+        pickup: { lat: 6.4474, lng: 3.4723, address: "Lekki Phase 1" },
+        dropoff: { lat: 6.4281, lng: 3.4219, address: "Victoria Island" },
+        paymentMethod: "CASH"
+      }
+    });
+    const createdTrip = tripRes.json<{ trip: { id: string; pickupPin: string } }>().trip;
+
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${createdTrip.id}/accept`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${createdTrip.id}/arrive`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${createdTrip.id}/start`,
+      headers: { authorization: `Bearer ${driver.token}` },
+      payload: { pickupPin: createdTrip.pickupPin }
+    });
+    const compRes = await app.inject({
+      method: "POST",
+      url: `/v1/trips/${createdTrip.id}/complete`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    expect(compRes.statusCode).toBe(200);
+    const completedSnapshot = compRes.json<{
+      trip: {
+        appliedCommissionBps: number;
+        appliedCommissionSource: string;
+        platformCommissionKobo: number;
+        driverNetKobo: number;
+      };
+    }>().trip;
+    expect(completedSnapshot.appliedCommissionBps).toBe(800);
+    expect(completedSnapshot.appliedCommissionSource).toBe("PROMO");
+
+    // 3. Admin changes rate back to 15% (clearing promo) -> previously completed trip MUST NOT change!
+    const restoreRes = await app.inject({
+      method: "PATCH",
+      url: `/v1/admin/zones/${lagosZoneId}/categories/${economyCategoryId}/commission`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: {
+        commissionBps: 1_500,
+        promoCommissionBps: null,
+        promoLabel: null,
+        promoEndsAtIso: null
+      }
+    });
+    expect(restoreRes.statusCode).toBe(200);
+
+    const conn = createDbConnection(DATABASE_URL, { maxConnections: 1 });
+    try {
+      const [persistedTrip] = await conn.db
+        .select()
+        .from(trips)
+        .where(eq(trips.id, createdTrip.id))
+        .limit(1);
+      expect(persistedTrip?.appliedCommissionBps).toBe(800);
+      expect(persistedTrip?.platformCommissionKobo).toBe(completedSnapshot.platformCommissionKobo);
+      expect(persistedTrip?.driverNetKobo).toBe(completedSnapshot.driverNetKobo);
+
+      const [latestAudit] = await conn.db
+        .select()
+        .from(auditLogs)
+        .where(
+          and(
+            eq(auditLogs.action, "CATEGORY_COMMISSION_UPDATED"),
+            eq(auditLogs.resourceId, economyCategoryId)
+          )
+        )
+        .orderBy(desc(auditLogs.createdAt))
+        .limit(1);
+      expect(latestAudit).toBeDefined();
+      expect(latestAudit?.beforeState).toEqual(
+        expect.objectContaining({ commissionBps: 1_000, promoCommissionBps: 800 })
+      );
+      expect(latestAudit?.afterState).toEqual(
+        expect.objectContaining({ commissionBps: 1_500, promoCommissionBps: null })
+      );
+    } finally {
+      await conn.close();
+    }
   });
 });

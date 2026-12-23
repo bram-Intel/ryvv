@@ -7,17 +7,17 @@ const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "https://ryvv.net";
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
-    default: `${RYVV_BRAND.name} — ${RYVV_BRAND.tagline} | Ride-Hailing in Lagos & Abuja`,
+    default: `${RYVV_BRAND.name} — ${RYVV_BRAND.tagline} | Ride-Hailing Launching in Lagos`,
     template: `%s | ${RYVV_BRAND.name}`
   },
   description:
-    "Safer rides across Lagos and Abuja with verified drivers, transparent pricing, 4-digit pickup PINs, live WhatsApp trip sharing, and instant-refund RYVV Wallet.",
+    "Modern ride-hailing launching first in Lagos, with Abuja planned. Transparent fare options, 4-digit pickup PINs, live trip sharing, and driver-first technology by RYVV Technologies Limited.",
   keywords: [
     "RYVV",
+    "RYVV Technologies Limited",
     "ride hailing Lagos",
-    "ride hailing Abuja",
-    "book a ride Nigeria",
-    "safe taxi Lagos",
+    "book a ride Lagos",
+    "safe rides Nigeria",
     "fair fare rides Nigeria"
   ],
   openGraph: {
@@ -26,13 +26,13 @@ export const metadata: Metadata = {
     url: SITE_URL,
     siteName: RYVV_BRAND.name,
     title: `${RYVV_BRAND.name} — ${RYVV_BRAND.heroHeadline}`,
-    description: `${RYVV_BRAND.tagline}. ${RYVV_BRAND.positioning}`,
+    description: `${RYVV_BRAND.tagline}. Launching first in Lagos with transparent fares and built-in safety workflows.`,
     images: [{ url: "/ryvv-logo.png", width: 1024, height: 1024, alt: "RYVV Logo" }]
   },
   twitter: {
     card: "summary_large_image",
     title: `${RYVV_BRAND.name} — ${RYVV_BRAND.tagline}`,
-    description: `${RYVV_BRAND.heroHeadline} ${RYVV_BRAND.heroSubline}`,
+    description: "Ride-hailing launching first in Lagos (Abuja planned). Register for early access.",
     images: ["/ryvv-logo.png"]
   },
   robots: {
@@ -67,15 +67,16 @@ const STRUCTURED_DATA = {
   "@graph": [
     {
       "@type": "Organization",
-      name: RYVV_BRAND.name,
+      name: "RYVV Technologies Limited",
+      alternateName: RYVV_BRAND.name,
       url: SITE_URL,
       logo: `${SITE_URL}/ryvv-logo.png`,
       slogan: RYVV_BRAND.tagline,
-      areaServed: ["Lagos, Nigeria", "Abuja, Nigeria"]
+      areaServed: ["Lagos, Nigeria"]
     },
     {
       "@type": "MobileApplication",
-      name: "RYVV Ride",
+      name: "RYVV",
       operatingSystem: "iOS, Android",
       applicationCategory: "TravelApplication",
       offers: { "@type": "Offer", price: "0", priceCurrency: "NGN" }
