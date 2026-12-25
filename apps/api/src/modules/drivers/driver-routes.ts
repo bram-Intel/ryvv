@@ -759,7 +759,8 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
       const body = z
         .object({
           loyaltyCommissionBps: z.number().int().min(0).max(5_000).nullable(),
-          loyaltyLabel: z.string().trim().max(80).nullable().optional()
+          loyaltyLabel: z.string().trim().max(80).nullable().optional(),
+          reason: z.string().trim().max(240).optional()
         })
         .safeParse(request.body);
 
@@ -807,7 +808,8 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
         },
         afterState: {
           loyaltyCommissionBps: updated!.loyaltyCommissionBps,
-          loyaltyLabel: updated!.loyaltyLabel
+          loyaltyLabel: updated!.loyaltyLabel,
+          ...(body.data.reason ? { reason: body.data.reason } : {})
         },
         ipAddress: request.ip ?? null,
         userAgent: request.headers["user-agent"] ?? null

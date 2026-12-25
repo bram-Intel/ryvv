@@ -130,7 +130,8 @@ export async function fetchZones(): Promise<{ zones: AdminZone[] }> {
 export async function toggleZonePricingMode(
   token: string,
   zoneId: string,
-  pricingMode: PricingMode
+  pricingMode: PricingMode,
+  reason?: string
 ) {
   const res = await fetch(`/api/v1/admin/zones/${zoneId}/pricing-mode`, {
     method: "PATCH",
@@ -138,7 +139,7 @@ export async function toggleZonePricingMode(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ pricingMode })
+    body: JSON.stringify({ pricingMode, ...(reason ? { reason } : {}) })
   });
   return parseJson<{ zone: { id: string; pricingMode: PricingMode } }>(res);
 }
@@ -152,6 +153,7 @@ export async function updateCategoryCommission(
     promoCommissionBps: number | null;
     promoLabel: string | null;
     promoEndsAtIso: string | null;
+    reason?: string;
   }
 ) {
   const res = await fetch(
@@ -174,6 +176,7 @@ export async function updateDriverLoyaltyCommission(
   payload: {
     loyaltyCommissionBps: number | null;
     loyaltyLabel?: string | null;
+    reason?: string;
   }
 ) {
   const res = await fetch(`/api/v1/admin/drivers/${driverId}/loyalty-commission`, {
@@ -190,7 +193,8 @@ export async function updateDriverLoyaltyCommission(
 export async function updateZoneBookingFee(
   token: string,
   zoneId: string,
-  digitalBookingFeeKobo: number
+  digitalBookingFeeKobo: number,
+  reason?: string
 ) {
   const res = await fetch(`/api/v1/admin/zones/${zoneId}/booking-fee`, {
     method: "PATCH",
@@ -198,7 +202,7 @@ export async function updateZoneBookingFee(
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json"
     },
-    body: JSON.stringify({ digitalBookingFeeKobo })
+    body: JSON.stringify({ digitalBookingFeeKobo, ...(reason ? { reason } : {}) })
   });
   return parseJson<{ zone: { id: string; digitalBookingFeeKobo: number } }>(res);
 }

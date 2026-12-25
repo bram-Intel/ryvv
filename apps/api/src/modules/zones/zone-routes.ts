@@ -26,12 +26,14 @@ const placeSearchQuerySchema = z.object({
 });
 
 const patchPricingModeBodySchema = z.object({
-  pricingMode: z.enum(PRICING_MODES)
+  pricingMode: z.enum(PRICING_MODES),
+  reason: z.string().trim().max(240).optional()
 });
 
 const patchBookingFeeBodySchema = z.object({
   /** Transparent rider digital booking fee in kobo (e.g., 10000 = ₦100, 15000 = ₦150; max ₦1,000) */
-  digitalBookingFeeKobo: z.number().int().min(0).max(100_000)
+  digitalBookingFeeKobo: z.number().int().min(0).max(100_000),
+  reason: z.string().trim().max(240).optional()
 });
 
 const patchCategoryCommissionBodySchema = z.object({
@@ -39,7 +41,8 @@ const patchCategoryCommissionBodySchema = z.object({
   promoCommissionBps: z.number().int().min(0).max(5_000).nullable().optional(),
   promoLabel: z.string().trim().max(80).nullable().optional(),
   promoStartsAtIso: z.string().datetime().nullable().optional(),
-  promoEndsAtIso: z.string().datetime().nullable().optional()
+  promoEndsAtIso: z.string().datetime().nullable().optional(),
+  reason: z.string().trim().max(240).optional()
 });
 
 export interface ZoneRoutesDeps {
@@ -232,7 +235,10 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         resourceType: "service_zone",
         resourceId: existing.id,
         beforeState: { pricingMode: existing.pricingMode },
-        afterState: { pricingMode: body.data.pricingMode },
+        afterState: {
+          pricingMode: body.data.pricingMode,
+          ...(body.data.reason ? { reason: body.data.reason } : {})
+        },
         ipAddress: request.ip ?? null,
         userAgent: request.headers["user-agent"] ?? null
       });
@@ -295,7 +301,10 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         resourceType: "service_zone",
         resourceId: existing.id,
         beforeState: { digitalBookingFeeKobo: existing.digitalBookingFeeKobo },
-        afterState: { digitalBookingFeeKobo: body.data.digitalBookingFeeKobo },
+        afterState: {
+          digitalBookingFeeKobo: body.data.digitalBookingFeeKobo,
+          ...(body.data.reason ? { reason: body.data.reason } : {})
+        },
         ipAddress: request.ip ?? null,
         userAgent: request.headers["user-agent"] ?? null
       });
@@ -421,7 +430,8 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
           promoCommissionBps: updated!.promoCommissionBps,
           promoLabel: updated!.promoLabel,
           promoStartsAt: updated!.promoStartsAt?.toISOString() ?? null,
-          promoEndsAt: updated!.promoEndsAt?.toISOString() ?? null
+          promoEndsAt: updated!.promoEndsAt?.toISOString() ?? null,
+          ...(body.data.reason ? { reason: body.data.reason } : {})
         },
         ipAddress: request.ip ?? null,
         userAgent: request.headers["user-agent"] ?? null

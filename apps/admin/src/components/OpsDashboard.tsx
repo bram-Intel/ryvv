@@ -13,7 +13,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  Users
+  Users,
+  X
 } from "lucide-react";
 import {
   formatCommissionPercent,
@@ -46,6 +47,18 @@ import { ThemeToggle } from "./ThemeToggle";
 
 type NavTab = "overview" | "zones" | "drivers";
 
+interface PendingConfirmation {
+  title: string;
+  description: string;
+  changes: Array<{ label: string; before: string; after: string }>;
+  impactNotice: string;
+  confirmLabel: string;
+  tone: "primary" | "danger";
+  requireReason?: boolean;
+  reasonPlaceholder?: string;
+  onConfirm: (reason: string) => Promise<void>;
+}
+
 const STATUS_BADGE_STYLES: Record<DriverStatus, string> = {
   APPROVED: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
   UNDER_REVIEW: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
@@ -71,6 +84,9 @@ export function OpsDashboard({
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+  const [confirmReason, setConfirmReason] = useState("");
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [editingCat, setEditingCat] = useState<{
     zoneId: string;
     category: AdminVehicleCategory;
@@ -109,20 +125,64 @@ export function OpsDashboard({
     void loadAll();
   }, [loadAll]);
 
-  const handlePricingToggle = async (zone: AdminZone, nextMode: PricingMode) => {
-    if (zone.pricingMode === nextMode) return;
-    setBusyKey(`zone:${zone.id}`);
-    try {
-      await toggleZonePricingMode(session.accessToken, zone.id, nextMode);
-      setZones((prev) =>
-        prev.map((z) => (z.id === zone.id ? { ...z, pricingMode: nextMode } : z))
-      );
-      showToast("ok", `${zone.name} switched live to ${nextMode} mode (audit logged).`);
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
+  const requestConfirmation = (config: PendingConfirmation) => {
+    setConfirmReason("");
+    setPendingConfirm(config);
+  };
+
+  const executeConfirmation = async () => {
+    if (!pendingConfirm) return;
+    const trimmedReason = confirmReason.trim();
+    if (pendingConfirm.requireReason && trimmedReason.length < 3) {
+      showToast("err", "Please enter a brief audit reason (at least 3 characters) to proceed.");
+      return;
     }
+    setConfirmBusy(true);
+    try {
+      await pendingConfirm.onConfirm(trimmedReason);
+      setPendingConfirm(null);
+      setConfirmReason("");
+    } finally {
+      setConfirmBusy(false);
+    }
+  };
+
+  const handlePricingToggle = (zone: AdminZone, nextMode: PricingMode) => {
+    if (zone.pricingMode === nextMode) return;
+    const labelFor = (m: PricingMode) =>
+      m === "BIDDING" ? "inDrive Bidding" : m === "FIXED" ? "Fixed Fare" : "Hybrid";
+
+    requestConfirmation({
+      title: `Switch ${zone.name} pricing model?`,
+      description:
+        "Changing a city's pricing model immediately affects how riders request rides and how drivers receive offers.",
+      changes: [
+        {
+          label: "Pricing Mode",
+          before: labelFor(zone.pricingMode),
+          after: labelFor(nextMode)
+        }
+      ],
+      impactNotice:
+        "Applies live to all new ride requests immediately. Active and completed trips are unaffected. Logged permanently to audit_logs.",
+      confirmLabel: `Confirm Switch to ${labelFor(nextMode)}`,
+      tone: "primary",
+      reasonPlaceholder: "Optional reason (e.g., Founder approved launch mode)",
+      onConfirm: async (reason) => {
+        setBusyKey(`zone:${zone.id}`);
+        try {
+          await toggleZonePricingMode(session.accessToken, zone.id, nextMode, reason || undefined);
+          setZones((prev) =>
+            prev.map((z) => (z.id === zone.id ? { ...z, pricingMode: nextMode } : z))
+          );
+          showToast("ok", `${zone.name} switched live to ${nextMode} mode (audit logged).`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
   const openCommissionEditor = (zoneId: string, cat: AdminVehicleCategory) => {
@@ -137,7 +197,7 @@ export function OpsDashboard({
     });
   };
 
-  const handleSaveCommission = async () => {
+  const handleSaveCommission = () => {
     if (!editingCat) return;
     const stdNum = Number(editingCat.standardPct);
     if (!Number.isFinite(stdNum) || stdNum < 0 || stdNum > 50) {
@@ -156,120 +216,251 @@ export function OpsDashboard({
       promoBps = Math.round(promoNum * 100);
     }
 
+    const stdBps = Math.round(stdNum * 100);
+    const nextPromoLabel =
+      promoBps !== null ? editingCat.promoLabel.trim() || "Promotional Rate" : null;
     const promoEndsAtIso =
       promoBps !== null && editingCat.promoEndsDate.trim()
         ? `${editingCat.promoEndsDate.trim()}T23:59:59.000Z`
         : null;
+    const snapshot = editingCat;
 
-    setBusyKey(`comm:${editingCat.category.id}`);
-    try {
-      const res = await updateCategoryCommission(
-        session.accessToken,
-        editingCat.zoneId,
-        editingCat.category.id,
+    requestConfirmation({
+      title: `Approve ${snapshot.category.name} commission change?`,
+      description:
+        "Review the before-and-after commission schedule carefully. Confirm only when authorized for live dispatch.",
+      changes: [
         {
-          commissionBps: Math.round(stdNum * 100),
-          promoCommissionBps: promoBps,
-          promoLabel: promoBps !== null ? editingCat.promoLabel.trim() || "Promotional Rate" : null,
-          promoEndsAtIso
+          label: "Standard Rate",
+          before: formatCommissionPercent(snapshot.category.commissionBps),
+          after: formatCommissionPercent(stdBps)
+        },
+        {
+          label: "Promotional Rate",
+          before:
+            snapshot.category.promoCommissionBps != null
+              ? `${formatCommissionPercent(snapshot.category.promoCommissionBps)} (${snapshot.category.promoLabel ?? "Promo"})`
+              : "None",
+          after:
+            promoBps !== null
+              ? `${formatCommissionPercent(promoBps)} (${nextPromoLabel}${snapshot.promoEndsDate ? ` · ends ${snapshot.promoEndsDate}` : ""})`
+              : "None"
         }
-      );
-      setZones((prev) =>
-        prev.map((z) =>
-          z.id === editingCat.zoneId
-            ? {
-                ...z,
-                categories: z.categories.map((c) =>
-                  c.id === editingCat.category.id ? { ...c, ...res.category } : c
-                )
-              }
-            : z
-        )
-      );
-      setEditingCat(null);
-      showToast(
-        "ok",
-        `${editingCat.category.name} commission updated & audit-logged. Applies to new rides only — completed rides unaffected.`
-      );
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+      ],
+      impactNotice:
+        "Applies to new rides only — completed and in-progress trips retain their locked commission snapshot. Logged permanently to audit_logs.",
+      confirmLabel: "Confirm & Publish Commission Rate",
+      tone: "primary",
+      reasonPlaceholder: "Audit note (e.g., Founder approved 5% 30-day Lagos launch promo)",
+      onConfirm: async (reason) => {
+        setBusyKey(`comm:${snapshot.category.id}`);
+        try {
+          const res = await updateCategoryCommission(
+            session.accessToken,
+            snapshot.zoneId,
+            snapshot.category.id,
+            {
+              commissionBps: stdBps,
+              promoCommissionBps: promoBps,
+              promoLabel: nextPromoLabel,
+              promoEndsAtIso,
+              reason: reason || undefined
+            }
+          );
+          setZones((prev) =>
+            prev.map((z) =>
+              z.id === snapshot.zoneId
+                ? {
+                    ...z,
+                    categories: z.categories.map((c) =>
+                      c.id === snapshot.category.id ? { ...c, ...res.category } : c
+                    )
+                  }
+                : z
+            )
+          );
+          setEditingCat(null);
+          showToast(
+            "ok",
+            `${snapshot.category.name} commission updated & audit-logged. Applies to new rides only.`
+          );
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
-  const handleToggleLoyaltyRate = async (drv: AdminDriverRow) => {
-    const nextBps = drv.loyaltyCommissionBps != null ? null : 750;
-    setBusyKey(`loy:${drv.driverId}`);
-    try {
-      await updateDriverLoyaltyCommission(session.accessToken, drv.driverId, {
-        loyaltyCommissionBps: nextBps,
-        loyaltyLabel: nextBps !== null ? "Top-Rated Driver Loyalty (7.5%)" : null
-      });
-      showToast(
-        "ok",
-        nextBps !== null
-          ? `Loyalty rate (7.5%) enabled for ${drv.fullName ?? "driver"} (audit logged).`
-          : `Loyalty override cleared for ${drv.fullName ?? "driver"} (audit logged).`
-      );
-      await loadAll();
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+  const handleToggleLoyaltyRate = (drv: AdminDriverRow) => {
+    const isClearing = drv.loyaltyCommissionBps != null;
+    const nextBps = isClearing ? null : 750;
+    const driverName = drv.fullName ?? drv.email ?? "this driver";
+
+    requestConfirmation({
+      title: isClearing
+        ? `Remove loyalty rate for ${driverName}?`
+        : `Grant 7.5% loyalty rate to ${driverName}?`,
+      description: isClearing
+        ? "This driver will return to the standard or active promotional category commission on future rides."
+        : "Top-performing driver loyalty reduces this driver's commission to 7.5% on all new rides (whenever lower than the category rate).",
+      changes: [
+        {
+          label: "Driver Loyalty Rate",
+          before:
+            drv.loyaltyCommissionBps != null
+              ? formatCommissionPercent(drv.loyaltyCommissionBps)
+              : "None (Category rate)",
+          after: nextBps !== null ? "7.5% (Top-Rated Loyalty)" : "None (Category rate)"
+        }
+      ],
+      impactNotice:
+        "Applies to future trips only. Previously completed trips are unaffected. Logged to audit_logs.",
+      confirmLabel: isClearing ? "Remove Loyalty Rate" : "Confirm 7.5% Loyalty Rate",
+      tone: "primary",
+      reasonPlaceholder: "Optional reason (e.g., 4.9+ rating & 100+ completed trips)",
+      onConfirm: async (reason) => {
+        setBusyKey(`loy:${drv.driverId}`);
+        try {
+          await updateDriverLoyaltyCommission(session.accessToken, drv.driverId, {
+            loyaltyCommissionBps: nextBps,
+            loyaltyLabel: nextBps !== null ? "Top-Rated Driver Loyalty (7.5%)" : null,
+            reason: reason || undefined
+          });
+          showToast(
+            "ok",
+            nextBps !== null
+              ? `Loyalty rate (7.5%) enabled for ${driverName} (audit logged).`
+              : `Loyalty override cleared for ${driverName} (audit logged).`
+          );
+          await loadAll();
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
-  const handleBookingFeeUpdate = async (zone: AdminZone, feeKobo: number) => {
-    setBusyKey(`fee:${zone.id}`);
-    try {
-      await updateZoneBookingFee(session.accessToken, zone.id, feeKobo);
-      setZones((prev) =>
-        prev.map((z) => (z.id === zone.id ? { ...z, digitalBookingFeeKobo: feeKobo } : z))
-      );
-      showToast(
-        "ok",
-        `${zone.name} digital payment booking fee updated to ${formatNgnFromKobo(feeKobo)} (audit logged).`
-      );
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+  const handleBookingFeeUpdate = (zone: AdminZone, feeKobo: number) => {
+    const currentFee = zone.digitalBookingFeeKobo ?? 15_000;
+    if (currentFee === feeKobo) return;
+
+    requestConfirmation({
+      title: `Change ${zone.name} digital booking fee?`,
+      description:
+        "This transparent fee is charged to riders on Paystack digital rides to cover payment processing and is never deducted from driver earnings.",
+      changes: [
+        {
+          label: "Digital Booking Fee",
+          before: currentFee === 0 ? "₦0 (Waived)" : formatNgnFromKobo(currentFee),
+          after: feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)
+        }
+      ],
+      impactNotice:
+        "Applies immediately to new Paystack digital ride bookings. Cash rides remain ₦0 fee. Logged to audit_logs.",
+      confirmLabel: `Confirm ${feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)} Fee`,
+      tone: "primary",
+      reasonPlaceholder: "Optional reason (e.g., Margin calibration for Paystack checkout)",
+      onConfirm: async (reason) => {
+        setBusyKey(`fee:${zone.id}`);
+        try {
+          await updateZoneBookingFee(session.accessToken, zone.id, feeKobo, reason || undefined);
+          setZones((prev) =>
+            prev.map((z) => (z.id === zone.id ? { ...z, digitalBookingFeeKobo: feeKobo } : z))
+          );
+          showToast(
+            "ok",
+            `${zone.name} digital booking fee updated to ${formatNgnFromKobo(feeKobo)} (audit logged).`
+          );
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
-  const handleDriverDecision = async (driverId: string, nextStatus: DriverStatus) => {
-    setBusyKey(`drv:${driverId}`);
-    try {
-      await updateDriverStatus(
-        session.accessToken,
-        driverId,
-        nextStatus,
-        nextStatus === "SUSPENDED" ? "Suspended by Operations" : undefined
-      );
-      showToast("ok", `Driver status updated to ${nextStatus}.`);
-      await loadAll();
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+  const handleDriverDecision = (drv: AdminDriverRow, nextStatus: DriverStatus) => {
+    const isSuspend = nextStatus === "SUSPENDED";
+    const driverName = drv.fullName ?? drv.email ?? "this driver";
+
+    requestConfirmation({
+      title: isSuspend ? `Suspend ${driverName}?` : `Approve ${driverName} for dispatch?`,
+      description: isSuspend
+        ? "Suspending this driver immediately removes them from live Redis dispatch and blocks them from going online."
+        : "Approving this driver verifies all mandatory Lagos KYC documents are approved and allows them to accept live rides.",
+      changes: [
+        {
+          label: "Driver Status",
+          before: drv.status,
+          after: nextStatus
+        }
+      ],
+      impactNotice: isSuspend
+        ? "Takes effect immediately and logs a permanent suspension audit record."
+        : "Driver will be eligible to go online once approved. Logged permanently to audit_logs.",
+      confirmLabel: isSuspend ? "Confirm Driver Suspension" : "Confirm Driver Approval",
+      tone: isSuspend ? "danger" : "primary",
+      requireReason: isSuspend,
+      reasonPlaceholder: isSuspend
+        ? "Required suspension reason (e.g., Expired LASDRI or safety review)"
+        : "Optional approval note",
+      onConfirm: async (reason) => {
+        setBusyKey(`drv:${drv.driverId}`);
+        try {
+          await updateDriverStatus(
+            session.accessToken,
+            drv.driverId,
+            nextStatus,
+            reason || (isSuspend ? "Suspended by Operations" : undefined)
+          );
+          showToast("ok", `Driver status updated to ${nextStatus} (audit logged).`);
+          await loadAll();
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
-  const handleSweepExpired = async () => {
-    setBusyKey("sweep");
-    try {
-      const res = await runExpiredDocSweep(session.accessToken);
-      showToast(
-        "ok",
-        `Sweep complete: ${res.expiredDocumentsCount} expired docs, ${res.suspendedDriverIds.length} drivers auto-suspended, ${res.expiringSoonCount} expiring within 14d.`
-      );
-      await loadAll();
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+  const handleSweepExpired = () => {
+    requestConfirmation({
+      title: "Run expired KYC document compliance sweep?",
+      description:
+        "This scans all approved drivers for expired permits (LASDRI, Driver's License, Hackney Permit, Roadworthiness, Insurance) and automatically moves non-compliant drivers to DOCS_EXPIRED and offline.",
+      changes: [
+        {
+          label: "Compliance Action",
+          before: "Scheduled check",
+          after: "Immediate sweep & auto-suspension of expired permits"
+        }
+      ],
+      impactNotice:
+        "Drivers with expired documents are immediately removed from active dispatch until renewed documents are approved.",
+      confirmLabel: "Run Compliance Sweep Now",
+      tone: "danger",
+      onConfirm: async () => {
+        setBusyKey("sweep");
+        try {
+          const res = await runExpiredDocSweep(session.accessToken);
+          showToast(
+            "ok",
+            `Sweep complete: ${res.expiredDocumentsCount} expired docs, ${res.suspendedDriverIds.length} drivers auto-suspended, ${res.expiringSoonCount} expiring within 14d.`
+          );
+          await loadAll();
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
   const handleExportCsv = async (zoneId?: string) => {
@@ -593,7 +784,7 @@ export function OpsDashboard({
                                 key={feeKobo}
                                 type="button"
                                 disabled={busyKey === `fee:${zone.id}`}
-                                onClick={() => void handleBookingFeeUpdate(zone, feeKobo)}
+                                onClick={() => handleBookingFeeUpdate(zone, feeKobo)}
                                 className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors ${
                                   selected
                                     ? "border-brand-primary bg-tint text-ink-accent"
@@ -620,7 +811,7 @@ export function OpsDashboard({
                               key={mode}
                               type="button"
                               disabled={isBusy}
-                              onClick={() => void handlePricingToggle(zone, mode)}
+                              onClick={() => handlePricingToggle(zone, mode)}
                               className={`min-h-[38px] rounded-full px-4 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary disabled:opacity-60 ${
                                 active
                                   ? "bg-brand-primary text-white shadow-sm"
@@ -846,12 +1037,12 @@ export function OpsDashboard({
                           <button
                             type="button"
                             disabled={busyKey === `comm:${editingCat.category.id}`}
-                            onClick={() => void handleSaveCommission()}
+                            onClick={() => handleSaveCommission()}
                             className="ryvv-cta-gradient min-h-[36px] rounded-full px-5 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
                           >
                             {busyKey === `comm:${editingCat.category.id}`
                               ? "Saving..."
-                              : "Save & Audit Log"}
+                              : "Review & Confirm"}
                           </button>
                         </div>
                       </div>
@@ -907,7 +1098,7 @@ export function OpsDashboard({
                   <button
                     type="button"
                     disabled={busyKey === "sweep"}
-                    onClick={() => void handleSweepExpired()}
+                    onClick={() => handleSweepExpired()}
                     className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
@@ -986,7 +1177,7 @@ export function OpsDashboard({
                                 <button
                                   type="button"
                                   disabled={busyKey === `loy:${drv.driverId}`}
-                                  onClick={() => void handleToggleLoyaltyRate(drv)}
+                                  onClick={() => handleToggleLoyaltyRate(drv)}
                                   className="inline-flex min-h-[34px] items-center rounded-full border border-line-brand bg-tint px-3 text-[11px] font-semibold text-ink-accent hover:bg-brand-primary hover:text-white disabled:opacity-50"
                                 >
                                   {drv.loyaltyCommissionBps != null
@@ -997,9 +1188,7 @@ export function OpsDashboard({
                                   <button
                                     type="button"
                                     disabled={rowBusy}
-                                    onClick={() =>
-                                      void handleDriverDecision(drv.driverId, "APPROVED")
-                                    }
+                                    onClick={() => handleDriverDecision(drv, "APPROVED")}
                                     className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                                   >
                                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1010,9 +1199,7 @@ export function OpsDashboard({
                                   <button
                                     type="button"
                                     disabled={rowBusy}
-                                    onClick={() =>
-                                      void handleDriverDecision(drv.driverId, "SUSPENDED")
-                                    }
+                                    onClick={() => handleDriverDecision(drv, "SUSPENDED")}
                                     className="inline-flex min-h-[34px] items-center rounded-full border border-red-500/40 bg-red-500/10 px-3 text-[11px] font-semibold text-red-700 hover:bg-red-500/20 disabled:opacity-50 dark:text-red-300"
                                   >
                                     Suspend
@@ -1031,6 +1218,129 @@ export function OpsDashboard({
           )}
         </main>
       </div>
+
+      {/* Production-Grade Governance Confirmation Modal (Prevents Accidental 1-Click Live Changes) */}
+      {pendingConfirm && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="ryvv-confirm-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#040814]/70 p-4 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-lg rounded-container border border-line-strong bg-surface p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-input ${
+                    pendingConfirm.tone === "danger"
+                      ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                      : "bg-tint text-ink-accent"
+                  }`}
+                >
+                  <ShieldAlert className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <h2
+                  id="ryvv-confirm-title"
+                  className="font-display text-lg font-extrabold leading-tight text-ink-primary"
+                >
+                  {pendingConfirm.title}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setPendingConfirm(null)}
+                aria-label="Close confirmation dialog"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink-primary"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-sm leading-relaxed text-ink-secondary">
+              {pendingConfirm.description}
+            </p>
+
+            {/* Explicit Before -> After Diff Table */}
+            <div className="mt-4 divide-y divide-line-subtle rounded-card border border-line-subtle bg-canvas px-4 py-1">
+              {pendingConfirm.changes.map((chg) => (
+                <div
+                  key={chg.label}
+                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
+                >
+                  <span className="font-semibold text-ink-muted">{chg.label}</span>
+                  <span className="flex items-center gap-2 font-mono font-bold">
+                    <span className="text-ink-muted line-through">{chg.before}</span>
+                    <span className="text-ink-muted">→</span>
+                    <span
+                      className={
+                        pendingConfirm.tone === "danger"
+                          ? "text-red-600 dark:text-red-400"
+                          : "text-ink-accent"
+                      }
+                    >
+                      {chg.after}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {pendingConfirm.reasonPlaceholder !== undefined && (
+              <div className="mt-4">
+                <label
+                  htmlFor="ryvv-confirm-reason"
+                  className="block text-xs font-semibold text-ink-primary"
+                >
+                  Audit Trail Note{" "}
+                  <span className="font-normal text-ink-muted">
+                    ({pendingConfirm.requireReason ? "Required" : "Optional"})
+                  </span>
+                </label>
+                <input
+                  id="ryvv-confirm-reason"
+                  type="text"
+                  value={confirmReason}
+                  onChange={(e) => setConfirmReason(e.target.value)}
+                  placeholder={pendingConfirm.reasonPlaceholder}
+                  className="mt-1.5 h-11 w-full rounded-input border border-line-strong bg-canvas px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
+                />
+              </div>
+            )}
+
+            <p className="mt-4 rounded-input border border-line-subtle bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
+              {pendingConfirm.impactNotice}
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setPendingConfirm(null)}
+                className="min-h-[42px] rounded-full border border-line-strong bg-canvas px-5 text-xs font-semibold text-ink-primary transition-colors hover:border-brand-primary disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={
+                  confirmBusy ||
+                  (pendingConfirm.requireReason === true && confirmReason.trim().length < 3)
+                }
+                onClick={() => void executeConfirmation()}
+                className={`min-h-[42px] rounded-full px-5 text-xs font-semibold text-white shadow-sm transition-opacity disabled:opacity-50 ${
+                  pendingConfirm.tone === "danger"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "ryvv-cta-gradient"
+                }`}
+              >
+                {confirmBusy ? "Applying..." : pendingConfirm.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
