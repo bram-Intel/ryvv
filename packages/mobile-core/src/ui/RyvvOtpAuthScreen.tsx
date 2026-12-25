@@ -51,6 +51,7 @@ export function RyvvOtpAuthScreen({
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
   const otpInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
@@ -133,9 +134,10 @@ export function RyvvOtpAuthScreen({
 
   const handleGooglePress = async () => {
     setError(null);
+    setInfoNotice(null);
     if (!onGoogleIdTokenRequest) {
-      setError(
-        "Google Sign-In is ready on the server — add your OAuth Client IDs from Google Cloud Console to activate one-tap sign-in."
+      setInfoNotice(
+        "One-tap Google Sign-In activates in the standalone app build. Please continue with WhatsApp or Email for now."
       );
       return;
     }
@@ -267,6 +269,19 @@ export function RyvvOtpAuthScreen({
                 <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
                   {error}
                 </Text>
+              ) : null}
+
+              {infoNotice ? (
+                <View
+                  style={[
+                    styles.infoBox,
+                    { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                  ]}
+                >
+                  <Text style={[styles.infoBoxText, { color: theme.text.secondary }]}>
+                    {infoNotice}
+                  </Text>
+                </View>
               ) : null}
 
               {/* Calm "Or" divider + alternative channels */}
@@ -454,6 +469,19 @@ export function RyvvOtpAuthScreen({
                 <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
                   {error}
                 </Text>
+              ) : null}
+
+              {infoNotice ? (
+                <View
+                  style={[
+                    styles.infoBox,
+                    { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                  ]}
+                >
+                  <Text style={[styles.infoBoxText, { color: theme.text.secondary }]}>
+                    {infoNotice}
+                  </Text>
+                </View>
               ) : null}
 
               <Pressable
@@ -650,6 +678,13 @@ const styles = StyleSheet.create({
   resendBtn: { paddingVertical: 8 },
   resendText: { fontSize: 14, fontWeight: "700" },
   errorText: { fontSize: 13, fontWeight: "600", lineHeight: 18 },
+  infoBox: {
+    borderRadius: RYVV_RADII.input,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 11
+  },
+  infoBoxText: { fontSize: 13, fontWeight: "500", lineHeight: 19 },
   bottomDock: { gap: 12, paddingTop: 12 },
   legalText: {
     fontSize: 12,
