@@ -55,7 +55,9 @@ export async function seedDatabase(databaseUrl: string): Promise<{
         pricingMode: "BIDDING" as const,
         boundaryGeojson: LAGOS_POLYGON_GEOJSON,
         stateLevyKobo: 2_000, // ₦20 Lagos Road Improvement Fund
+        digitalBookingFeeKobo: 15_000, // ₦150 transparent Paystack digital payment fee
         driverDebtCeilingKobo: 1_000_000, // ₦10,000 cash commission cap
+        isActive: true,
         requiredKycDocs: [
           "NIN",
           "DRIVERS_LICENSE",
@@ -145,7 +147,9 @@ export async function seedDatabase(databaseUrl: string): Promise<{
         pricingMode: "BIDDING" as const,
         boundaryGeojson: ABUJA_POLYGON_GEOJSON,
         stateLevyKobo: 0,
+        digitalBookingFeeKobo: 15_000,
         driverDebtCeilingKobo: 1_000_000,
+        isActive: false, // Planned Phase 2 expansion after Lagos commercial launch
         requiredKycDocs: [
           "NIN",
           "DRIVERS_LICENSE",
@@ -243,8 +247,10 @@ export async function seedDatabase(databaseUrl: string): Promise<{
           boundaryGeojson: z.boundaryGeojson,
           boundaryGeom: drizzleSql`ST_SetSRID(ST_GeomFromGeoJSON(${geojsonText}), 4326)`,
           stateLevyKobo: z.stateLevyKobo,
+          digitalBookingFeeKobo: z.digitalBookingFeeKobo,
           driverDebtCeilingKobo: z.driverDebtCeilingKobo,
-          requiredKycDocs: z.requiredKycDocs
+          requiredKycDocs: z.requiredKycDocs,
+          isActive: z.isActive
         })
         .onConflictDoNothing({ target: serviceZones.slug });
 

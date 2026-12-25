@@ -79,6 +79,7 @@ export const paymentTransactions = pgTable(
       .references(() => users.id),
     provider: paymentProviderEnum("provider").notNull().default("PAYSTACK"),
     purpose: paymentPurposeEnum("purpose").notNull(),
+    tripId: uuid("trip_id").references(() => trips.id),
     amountKobo: bigint("amount_kobo", { mode: "number" }).notNull(),
     currency: varchar("currency", { length: 8 }).notNull().default("NGN"),
     status: paymentTxStatusEnum("status").notNull().default("PENDING"),

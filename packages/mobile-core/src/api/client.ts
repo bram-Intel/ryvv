@@ -51,6 +51,7 @@ export interface ServiceZoneSummary {
   currency: string;
   pricingMode: PricingMode;
   stateLevyKobo: number;
+  digitalBookingFeeKobo?: number;
   requiredKycDocs: string[];
   categories: ZoneCategory[];
 }
@@ -82,6 +83,7 @@ export interface TripEstimateResponse {
     name: string;
     pricingMode: PricingMode;
     stateLevyKobo: number;
+    digitalBookingFeeKobo?: number;
   };
   route: {
     distanceMeters: number;
@@ -114,6 +116,7 @@ export interface TripRecord {
   appliedCommissionSource?: string | null;
   platformCommissionKobo?: number | null;
   stateLevyKobo?: number | null;
+  riderBookingFeeKobo?: number;
   driverNetKobo?: number | null;
   pickupPin: string | null;
   version: number;
@@ -610,6 +613,21 @@ export class RyvvMobileApiClient {
         idempotencyKey: createIdempotencyKey(),
         ...(amountKobo ? { amountKobo } : {})
       }
+    });
+  }
+
+  initializeDirectTripPaystack(tripId: string) {
+    return this.request<
+      PaymentTxResponse & {
+        breakdown: {
+          agreedFareKobo: number;
+          riderBookingFeeKobo: number;
+          totalPayableKobo: number;
+        };
+      }
+    >(`/v1/finance/trips/${tripId}/paystack/initialize`, {
+      method: "POST",
+      body: { idempotencyKey: createIdempotencyKey() }
     });
   }
 }

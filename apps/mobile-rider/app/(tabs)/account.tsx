@@ -5,7 +5,6 @@ import {
   Bookmark,
   Car,
   ChevronRight,
-  CreditCard,
   HelpCircle,
   Settings,
   ShieldCheck,
@@ -28,7 +27,6 @@ export default function RiderAccountHubScreen() {
 
   const menuRows = [
     { label: "Profile", Icon: User, href: "/profile-edit" as const },
-    { label: "Payment & Wallet", Icon: CreditCard, href: "/wallet" as const },
     { label: "Support", Icon: HelpCircle, href: "/support" as const },
     { label: "Safety", Icon: ShieldCheck, href: "/safety" as const },
     { label: "Saved places", Icon: Bookmark, href: "/saved-places" as const },
@@ -130,7 +128,7 @@ export default function RiderAccountHubScreen() {
               Drive &amp; earn with RYVV
             </Text>
             <Text style={[styles.driverSub, { color: theme.text.muted }]}>
-              Switch to the dedicated RYVV Driver app for flexible earnings in Lagos &amp; Abuja
+              Switch to the dedicated RYVV Driver app for flexible earnings in Lagos
             </Text>
           </View>
           <ChevronRight size={18} color={theme.text.muted} />

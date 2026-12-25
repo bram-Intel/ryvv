@@ -554,4 +554,121 @@ describe("Phase 4 Live Integration (Double-Entry Ledger, Instant Wallet Escrow/R
       await conn.close();
     }
   });
+
+  it("settles direct Paystack CARD ride payment with transparent rider booking fee while keeping driver net untouched and ledger zero-sum", async () => {
+    const riderAuth = await loginViaEmailOtp(`p4-direct-${Date.now()}@ryvv.test`, "RIDER");
+    const driver = await createApprovedOnlineDriver("directpay");
+
+    // Configure Lagos booking fee = ₦150 (15,000 kobo)
+    const feeRes = await app.inject({
+      method: "PATCH",
+      url: `/v1/admin/zones/${lagosZoneId}/booking-fee`,
+      headers: { authorization: `Bearer ${adminToken}` },
+      payload: { digitalBookingFeeKobo: 15_000 }
+    });
+    expect(feeRes.statusCode).toBe(200);
+
+    const tripRes = await app.inject({
+      method: "POST",
+      url: "/v1/trips",
+      headers: { authorization: `Bearer ${riderAuth.accessToken}` },
+      payload: {
+        idempotencyKey: crypto.randomUUID(),
+        vehicleCategoryId: economyCategoryId,
+        pickup: { lat: 6.4474, lng: 3.4723, address: "Lekki Phase 1" },
+        dropoff: { lat: 6.4281, lng: 3.4219, address: "Victoria Island" },
+        paymentMethod: "CARD"
+      }
+    });
+    const trip = tripRes.json<{ trip: { id: string; pickupPin: string } }>().trip;
+
+    const acceptRes = await app.inject({
+      method: "POST",
+      url: `/v1/trips/${trip.id}/accept`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    expect(acceptRes.statusCode).toBe(200);
+    const acceptedTrip = acceptRes.json<{
+      trip: {
+        agreedFareKobo: number;
+        riderBookingFeeKobo: number;
+        driverNetKobo: number;
+        platformCommissionKobo: number;
+        stateLevyKobo: number;
+      };
+    }>().trip;
+    expect(acceptedTrip.riderBookingFeeKobo).toBe(15_000);
+    expect(
+      acceptedTrip.driverNetKobo +
+        acceptedTrip.platformCommissionKobo +
+        acceptedTrip.stateLevyKobo
+    ).toBe(acceptedTrip.agreedFareKobo);
+
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${trip.id}/arrive`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${trip.id}/start`,
+      headers: { authorization: `Bearer ${driver.token}` },
+      payload: { pickupPin: trip.pickupPin }
+    });
+    await app.inject({
+      method: "POST",
+      url: `/v1/trips/${trip.id}/complete`,
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+
+    // Rider initiates direct Paystack checkout -> fare + ₦150 booking fee
+    const initRes = await app.inject({
+      method: "POST",
+      url: `/v1/finance/trips/${trip.id}/paystack/initialize`,
+      headers: { authorization: `Bearer ${riderAuth.accessToken}` },
+      payload: { idempotencyKey: crypto.randomUUID() }
+    });
+    expect(initRes.statusCode).toBe(201);
+    const { transaction, breakdown } = initRes.json<{
+      transaction: { reference: string; amountKobo: number };
+      breakdown: { agreedFareKobo: number; riderBookingFeeKobo: number; totalPayableKobo: number };
+    }>();
+    expect(breakdown.riderBookingFeeKobo).toBe(15_000);
+    expect(breakdown.totalPayableKobo).toBe(acceptedTrip.agreedFareKobo + 15_000);
+
+    const hookPayload = {
+      event: "charge.success",
+      data: {
+        reference: transaction.reference,
+        amount: transaction.amountKobo,
+        currency: "NGN",
+        status: "success"
+      }
+    };
+    const hookRes = await app.inject({
+      method: "POST",
+      url: "/v1/webhooks/paystack",
+      headers: { "x-paystack-signature": signPaystackPayload(hookPayload) },
+      payload: hookPayload
+    });
+    expect(hookRes.statusCode).toBe(200);
+
+    const drvFin = await app.inject({
+      method: "GET",
+      url: "/v1/finance/me",
+      headers: { authorization: `Bearer ${driver.token}` }
+    });
+    expect(drvFin.json<{ driver: { earningsBalanceKobo: number } }>().driver.earningsBalanceKobo).toBe(
+      acceptedTrip.driverNetKobo
+    );
+
+    const summaryRes = await app.inject({
+      method: "GET",
+      url: "/v1/admin/finance/summary",
+      headers: { authorization: `Bearer ${adminToken}` }
+    });
+    expect(summaryRes.json<{ invariantBalanced: boolean; globalNetSumKobo: number }>()).toEqual(
+      expect.objectContaining({ invariantBalanced: true, globalNetSumKobo: 0 })
+    );
+  });
 });

@@ -307,6 +307,72 @@ export class LedgerService {
     ]);
   }
 
+  /**
+   * Direct Paystack ride payment (no stored-value wallet / no pre-auth hold).
+   * Invariant: driverNet + (platformCommission + riderBookingFee) + stateLevy === totalPaid.
+   * The rider digital booking fee protects RYVV's commission margin and is NEVER deducted from driver net.
+   */
+  async settleDirectTripFromPaystack(params: {
+    tripId: string;
+    driverUserId: string;
+    driverNetKobo: number;
+    platformCommissionKobo: number;
+    riderBookingFeeKobo: number;
+    stateLevyKobo: number;
+    reference: string;
+  }) {
+    await this.ensureSystemAccounts();
+    const earningsCode = driverEarningsAccountCode(params.driverUserId);
+    await this.ensureAccount({
+      code: earningsCode,
+      accountType: "DRIVER_EARNINGS",
+      ownerUserId: params.driverUserId
+    });
+
+    const legs: DoubleEntryLeg[] = [];
+    if (params.driverNetKobo > 0) {
+      legs.push({
+        idempotencyKey: `paystack:trip:driver:${params.reference}`,
+        debitAccountCode: SYSTEM_ACCOUNT_CODES.PAYSTACK_CLEARING,
+        creditAccountCode: earningsCode,
+        amountKobo: params.driverNetKobo,
+        tripId: params.tripId,
+        reference: params.reference,
+        metadata: { type: "DIRECT_TRIP_PAYMENT", leg: "DRIVER_NET_PAYOUT" }
+      });
+    }
+    const ryvvTotalKobo = params.platformCommissionKobo + params.riderBookingFeeKobo;
+    if (ryvvTotalKobo > 0) {
+      legs.push({
+        idempotencyKey: `paystack:trip:commission:${params.reference}`,
+        debitAccountCode: SYSTEM_ACCOUNT_CODES.PAYSTACK_CLEARING,
+        creditAccountCode: SYSTEM_ACCOUNT_CODES.PLATFORM_REVENUE,
+        amountKobo: ryvvTotalKobo,
+        tripId: params.tripId,
+        reference: params.reference,
+        metadata: {
+          type: "DIRECT_TRIP_PAYMENT",
+          leg: "PLATFORM_COMMISSION_AND_BOOKING_FEE",
+          platformCommissionKobo: params.platformCommissionKobo,
+          riderBookingFeeKobo: params.riderBookingFeeKobo
+        }
+      });
+    }
+    if (params.stateLevyKobo > 0) {
+      legs.push({
+        idempotencyKey: `paystack:trip:levy:${params.reference}`,
+        debitAccountCode: SYSTEM_ACCOUNT_CODES.PAYSTACK_CLEARING,
+        creditAccountCode: SYSTEM_ACCOUNT_CODES.LAGOS_LEVY_PAYABLE,
+        amountKobo: params.stateLevyKobo,
+        tripId: params.tripId,
+        reference: params.reference,
+        metadata: { type: "DIRECT_TRIP_PAYMENT", leg: "STATE_LEVY" }
+      });
+    }
+
+    return this.postJournal(legs);
+  }
+
   /** Moves agreed fare from Rider Wallet -> Internal Trip Escrow on ride acceptance (0 bank hold!) */
   async holdRiderWalletInEscrow(params: {
     tripId: string;

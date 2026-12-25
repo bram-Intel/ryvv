@@ -249,7 +249,8 @@ export class TripService {
         slug: zone.slug,
         name: zone.name,
         pricingMode: zone.pricingMode,
-        stateLevyKobo: zone.stateLevyKobo
+        stateLevyKobo: zone.stateLevyKobo,
+        digitalBookingFeeKobo: zone.digitalBookingFeeKobo
       },
       route: { distanceMeters, durationSeconds },
       estimates: categories.map((cat) => {
@@ -546,7 +547,10 @@ export class TripService {
         }
 
         const [zone] = await this.db
-          .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+          .select({
+            stateLevyKobo: serviceZones.stateLevyKobo,
+            digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo
+          })
           .from(serviceZones)
           .where(eq(serviceZones.id, trip.zoneId))
           .limit(1);
@@ -608,6 +612,10 @@ export class TripService {
           }
         }
 
+        const isDigitalDirect =
+          trip.paymentMethod === "CARD" || trip.paymentMethod === "BANK_TRANSFER";
+        const riderBookingFeeKobo = isDigitalDirect ? (zone?.digitalBookingFeeKobo ?? 0) : 0;
+
         const [updatedTrip] = await this.db
           .update(trips)
           .set({
@@ -618,6 +626,7 @@ export class TripService {
             appliedCommissionSource: effectiveCommission.source,
             platformCommissionKobo: split.platformCommissionKobo,
             stateLevyKobo: split.stateLevyKobo,
+            riderBookingFeeKobo,
             driverNetKobo: split.driverNetKobo,
             acceptedAt: now,
             version: trip.version + 1,
@@ -728,7 +737,10 @@ export class TripService {
         }
 
         const [zone] = await this.db
-          .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+          .select({
+            stateLevyKobo: serviceZones.stateLevyKobo,
+            digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo
+          })
           .from(serviceZones)
           .where(eq(serviceZones.id, trip.zoneId))
           .limit(1);
@@ -782,6 +794,12 @@ export class TripService {
           }
         }
 
+        const isDigitalDirectFixed =
+          trip.paymentMethod === "CARD" || trip.paymentMethod === "BANK_TRANSFER";
+        const riderBookingFeeKoboFixed = isDigitalDirectFixed
+          ? (zone?.digitalBookingFeeKobo ?? 0)
+          : 0;
+
         const [updatedTrip] = await this.db
           .update(trips)
           .set({
@@ -792,6 +810,7 @@ export class TripService {
             appliedCommissionSource: effectiveCommission.source,
             platformCommissionKobo: split.platformCommissionKobo,
             stateLevyKobo: split.stateLevyKobo,
+            riderBookingFeeKobo: riderBookingFeeKoboFixed,
             driverNetKobo: split.driverNetKobo,
             acceptedAt: now,
             version: trip.version + 1,
@@ -939,7 +958,11 @@ export class TripService {
     });
 
     if (targetStatus === "COMPLETED") {
-      if (this.ledgerService) {
+      // CARD / BANK_TRANSFER trips settle directly via Paystack webhook (settleDirectTripFromPaystack)
+      if (
+        this.ledgerService &&
+        (updated.paymentMethod === "CASH" || updated.paymentMethod === "WALLET")
+      ) {
         await this.ledgerService.settleCompletedTrip({
           tripId: updated.id,
           driverUserId,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Image,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -19,13 +20,13 @@ import {
   ArrowLeft,
   Banknote,
   Clock,
+  CreditCard,
   MapPin,
   Minus,
   Plus,
   Search,
   Share2,
   ShieldAlert,
-  Wallet,
   X
 } from "lucide-react-native";
 import {
@@ -75,7 +76,7 @@ export default function RiderMapBookingScreen() {
   const [estimate, setEstimate] = useState<TripEstimateResponse | null>(null);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [proposedFareKobo, setProposedFareKobo] = useState<number>(0);
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "WALLET">("CASH");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD">("CASH");
 
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
   const [incomingOffers, setIncomingOffers] = useState<TripOfferPayload[]>([]);
@@ -304,6 +305,27 @@ export default function RiderMapBookingScreen() {
     }).catch(() => undefined);
   };
 
+  const handlePayWithPaystack = async () => {
+    if (!activeTrip) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await api.initializeDirectTripPaystack(activeTrip.id);
+      const url = res.transaction.authorizationUrl;
+      setNotice({
+        kind: "info",
+        text: `Paystack checkout ready (${formatNgnFromKobo(res.breakdown.totalPayableKobo)} incl. ${formatNgnFromKobo(res.breakdown.riderBookingFeeKobo)} booking fee).`
+      });
+      if (url) {
+        await Linking.openURL(url).catch(() => undefined);
+      }
+    } catch (err) {
+      setNotice({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSos = () => {
     if (!activeTrip) return;
     const send = async () => {
@@ -326,7 +348,7 @@ export default function RiderMapBookingScreen() {
       void send();
       return;
     }
-    Alert.alert("Trigger Emergency SOS?", "Immediately alerts RYVV 24/7 Safety Ops.", [
+    Alert.alert("Trigger Emergency SOS?", "Immediately alerts RYVV Safety Operations.", [
       { text: "Cancel", style: "cancel" },
       { text: "Send SOS", style: "destructive", onPress: () => void send() }
     ]);
@@ -340,6 +362,14 @@ export default function RiderMapBookingScreen() {
   };
 
   const isBidding = selectedTier?.pricingMode === "BIDDING";
+  const digitalBookingFeeKobo = estimate?.zone.digitalBookingFeeKobo ?? 15_000;
+  const activeBaseFareKobo = selectedTier
+    ? isBidding
+      ? proposedFareKobo
+      : selectedTier.recommendedFareKobo
+    : 0;
+  const totalWithFeeKobo =
+    paymentMethod === "CARD" ? activeBaseFareKobo + digitalBookingFeeKobo : activeBaseFareKobo;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg.canvas }]}>
@@ -538,6 +568,21 @@ export default function RiderMapBookingScreen() {
                 />
               </View>
 
+              {activeTrip.paymentMethod === "CARD" &&
+              (activeTrip.status === "ACCEPTED" ||
+                activeTrip.status === "DRIVER_ARRIVED" ||
+                activeTrip.status === "IN_PROGRESS") ? (
+                <RyvvButton
+                  label={`Pay with Paystack · ${formatNgnFromKobo(
+                    (activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo) +
+                      (activeTrip.riderBookingFeeKobo ?? 0)
+                  )}`}
+                  loading={busy}
+                  onPress={() => void handlePayWithPaystack()}
+                  leftIcon={<CreditCard size={15} color="#FFFFFF" />}
+                />
+              ) : null}
+
               {activeTrip.status !== "IN_PROGRESS" ? (
                 <RyvvButton
                   label="Cancel request"
@@ -656,7 +701,7 @@ export default function RiderMapBookingScreen() {
                 ) : null}
 
                 <Pressable
-                  onPress={() => setPaymentMethod((m) => (m === "CASH" ? "WALLET" : "CASH"))}
+                  onPress={() => setPaymentMethod((m) => (m === "CASH" ? "CARD" : "CASH"))}
                   style={[
                     styles.payChip,
                     { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
@@ -665,21 +710,28 @@ export default function RiderMapBookingScreen() {
                   {paymentMethod === "CASH" ? (
                     <Banknote size={17} color={theme.brand.primary} />
                   ) : (
-                    <Wallet size={17} color={theme.brand.primary} />
+                    <CreditCard size={17} color={theme.brand.primary} />
                   )}
                   <Text style={[styles.payChipText, { color: theme.text.primary }]}>
-                    {paymentMethod === "CASH" ? "Cash" : "Wallet"}
+                    {paymentMethod === "CASH" ? "Cash" : "Paystack"}
                   </Text>
                 </Pressable>
               </View>
+
+              {paymentMethod === "CARD" && selectedTier ? (
+                <Text style={[styles.feeHint, { color: theme.text.muted }]}>
+                  Includes transparent {formatNgnFromKobo(digitalBookingFeeKobo)} digital booking
+                  fee (driver receives full fare share).
+                </Text>
+              ) : null}
 
               {/* Primary CTA */}
               <RyvvButton
                 label={
                   selectedTier
                     ? isBidding
-                      ? `Find a driver · ${formatNgnFromKobo(proposedFareKobo)}`
-                      : `Book ${selectedTier.name} · ${formatNgnFromKobo(selectedTier.recommendedFareKobo)}`
+                      ? `Find a driver · ${formatNgnFromKobo(totalWithFeeKobo)}`
+                      : `Book ${selectedTier.name} · ${formatNgnFromKobo(totalWithFeeKobo)}`
                     : "Calculating route..."
                 }
                 loading={busy}
@@ -887,6 +939,7 @@ const styles = StyleSheet.create({
     gap: 7
   },
   payChipText: { fontSize: 14, fontWeight: "700" },
+  feeHint: { fontSize: 11, fontWeight: "500", textAlign: "center" },
   activeBody: { gap: 12 },
   activeTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
   activeHeading: { fontSize: 19, fontWeight: "800" },

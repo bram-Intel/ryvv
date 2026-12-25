@@ -6,6 +6,7 @@ import {
   eq,
   paymentTransactions,
   serviceZones,
+  trips,
   users,
   type RyvvDatabase
 } from "@ryvv/db";
@@ -29,6 +30,10 @@ const settleCommissionSchema = z.object({
   idempotencyKey: z.string().uuid(),
   /** Optional partial or full settlement; defaults to full owed commission */
   amountKobo: z.number().int().min(10_000).max(50_000_000).optional()
+});
+
+const directTripPaymentSchema = z.object({
+  idempotencyKey: z.string().uuid()
 });
 
 const paystackWebhookSchema = z.object({
@@ -229,6 +234,106 @@ export function registerFinanceRoutes(app: FastifyInstance, deps: FinanceRoutesD
   );
 
   /**
+   * POST /v1/finance/trips/:tripId/paystack/initialize
+   * Direct Paystack ride checkout (MVP non-cash payment; no stored-value wallet required).
+   * Charges agreedFareKobo + transparent riderBookingFeeKobo (never deducted from driver net).
+   */
+  app.post(
+    "/v1/finance/trips/:tripId/paystack/initialize",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      const parsed = directTripPaymentSchema.safeParse(request.body);
+      if (!params.success || !parsed.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid trip payment request." }
+        });
+      }
+
+      const userId = request.authUser!.sub;
+      const [existing] = await db
+        .select()
+        .from(paymentTransactions)
+        .where(eq(paymentTransactions.idempotencyKey, parsed.data.idempotencyKey))
+        .limit(1);
+      if (existing) {
+        return reply.code(200).send({ transaction: existing, idempotentReplay: true });
+      }
+
+      const [trip] = await db
+        .select()
+        .from(trips)
+        .where(eq(trips.id, params.data.tripId))
+        .limit(1);
+
+      if (!trip || trip.riderId !== userId) {
+        return reply.code(404).send({
+          error: { code: "TRIP_NOT_FOUND", message: "Trip not found." }
+        });
+      }
+
+      if (trip.paymentMethod !== "CARD" && trip.paymentMethod !== "BANK_TRANSFER") {
+        return reply.code(400).send({
+          error: {
+            code: "NOT_DIGITAL_PAYMENT_TRIP",
+            message: "Direct Paystack checkout is only available for digital payment trips."
+          }
+        });
+      }
+
+      const agreedFareKobo = trip.agreedFareKobo ?? trip.finalFareKobo ?? trip.proposedFareKobo;
+      const riderBookingFeeKobo = trip.riderBookingFeeKobo ?? 0;
+      const totalPayableKobo = agreedFareKobo + riderBookingFeeKobo;
+
+      const [user] = await db
+        .select({ email: users.email })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+
+      const reference = `RYVV-TRIP-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+      const checkout = await paymentGateway.initializeCheckout({
+        reference,
+        email: user?.email ?? `rider-${userId.slice(0, 8)}@ryvv.app`,
+        amountKobo: totalPayableKobo,
+        metadata: {
+          userId,
+          tripId: trip.id,
+          purpose: "TRIP_PAYMENT",
+          agreedFareKobo,
+          riderBookingFeeKobo
+        }
+      });
+
+      const [tx] = await db
+        .insert(paymentTransactions)
+        .values({
+          reference,
+          idempotencyKey: parsed.data.idempotencyKey,
+          userId,
+          tripId: trip.id,
+          provider: checkout.provider,
+          purpose: "TRIP_PAYMENT",
+          amountKobo: totalPayableKobo,
+          currency: "NGN",
+          status: "PENDING",
+          authorizationUrl: checkout.authorizationUrl
+        })
+        .returning();
+
+      return reply.code(201).send({
+        transaction: tx,
+        breakdown: {
+          agreedFareKobo,
+          riderBookingFeeKobo,
+          totalPayableKobo
+        },
+        idempotentReplay: false
+      });
+    }
+  );
+
+  /**
    * POST /v1/webhooks/paystack
    * Constant-time HMAC-SHA512 verified, idempotent webhook settlement into double-entry ledger.
    */
@@ -281,6 +386,37 @@ export function registerFinanceRoutes(app: FastifyInstance, deps: FinanceRoutesD
       await ledgerService.creditRiderWalletFromPaystack({
         userId: tx.userId,
         amountKobo: amount,
+        reference
+      });
+    } else if (tx.purpose === "TRIP_PAYMENT") {
+      if (!tx.tripId) {
+        return reply.code(400).send({
+          error: { code: "TRIP_LINK_MISSING", message: "Direct trip payment missing tripId." }
+        });
+      }
+      const [trip] = await db.select().from(trips).where(eq(trips.id, tx.tripId)).limit(1);
+      if (!trip || !trip.driverId) {
+        return reply.code(404).send({
+          error: { code: "TRIP_NOT_FOUND", message: "Trip or assigned driver not found." }
+        });
+      }
+      const [driver] = await db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      if (!driver) {
+        return reply.code(404).send({
+          error: { code: "DRIVER_NOT_FOUND", message: "Assigned driver user not found." }
+        });
+      }
+      await ledgerService.settleDirectTripFromPaystack({
+        tripId: trip.id,
+        driverUserId: driver.userId,
+        driverNetKobo: trip.driverNetKobo ?? 0,
+        platformCommissionKobo: trip.platformCommissionKobo ?? 0,
+        riderBookingFeeKobo: trip.riderBookingFeeKobo ?? 0,
+        stateLevyKobo: trip.stateLevyKobo ?? 0,
         reference
       });
     } else {

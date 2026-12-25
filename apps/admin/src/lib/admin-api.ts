@@ -51,6 +51,7 @@ export interface AdminZone {
   currency: string;
   pricingMode: PricingMode;
   stateLevyKobo: number;
+  digitalBookingFeeKobo?: number;
   requiredKycDocs: string[];
   categories: AdminVehicleCategory[];
 }
@@ -184,6 +185,22 @@ export async function updateDriverLoyaltyCommission(
     body: JSON.stringify(payload)
   });
   return parseJson<{ driver: { id: string; loyaltyCommissionBps: number | null } }>(res);
+}
+
+export async function updateZoneBookingFee(
+  token: string,
+  zoneId: string,
+  digitalBookingFeeKobo: number
+) {
+  const res = await fetch(`/api/v1/admin/zones/${zoneId}/booking-fee`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ digitalBookingFeeKobo })
+  });
+  return parseJson<{ zone: { id: string; digitalBookingFeeKobo: number } }>(res);
 }
 
 export async function fetchDrivers(

@@ -59,6 +59,8 @@ export const trips = pgTable(
     appliedCommissionSource: varchar("applied_commission_source", { length: 32 }),
     platformCommissionKobo: integer("platform_commission_kobo"),
     stateLevyKobo: integer("state_levy_kobo"),
+    /** Transparent digital payment booking fee charged to rider (never deducted from driver net) */
+    riderBookingFeeKobo: integer("rider_booking_fee_kobo").notNull().default(0),
     driverNetKobo: integer("driver_net_kobo"),
     pickupPin: varchar("pickup_pin", { length: 6 }),
     notes: text("notes"),

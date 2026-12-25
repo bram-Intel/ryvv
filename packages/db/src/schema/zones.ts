@@ -33,6 +33,8 @@ export const serviceZones = pgTable("service_zones", {
   boundaryGeom: geometryPolygon("boundary_geom").notNull(),
   /** Flat regulatory trip levy in kobo (e.g., Lagos ₦20 = 2000) */
   stateLevyKobo: integer("state_levy_kobo").notNull().default(0),
+  /** Transparent rider booking fee in kobo on Paystack digital rides (protects commission margin; ₦150 = 15000) */
+  digitalBookingFeeKobo: integer("digital_booking_fee_kobo").notNull().default(15_000),
   /** Max cash commission debt before driver dispatch pauses (kobo) */
   driverDebtCeilingKobo: integer("driver_debt_ceiling_kobo").notNull().default(1_000_000),
   /** Dynamic KYC document checklist required for drivers in this state */

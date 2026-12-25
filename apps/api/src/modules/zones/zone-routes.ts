@@ -29,6 +29,11 @@ const patchPricingModeBodySchema = z.object({
   pricingMode: z.enum(PRICING_MODES)
 });
 
+const patchBookingFeeBodySchema = z.object({
+  /** Transparent rider digital booking fee in kobo (e.g., 10000 = ₦100, 15000 = ₦150; max ₦1,000) */
+  digitalBookingFeeKobo: z.number().int().min(0).max(100_000)
+});
+
 const patchCategoryCommissionBodySchema = z.object({
   commissionBps: z.number().int().min(0).max(5_000),
   promoCommissionBps: z.number().int().min(0).max(5_000).nullable().optional(),
@@ -56,6 +61,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         currency: serviceZones.currency,
         pricingMode: serviceZones.pricingMode,
         stateLevyKobo: serviceZones.stateLevyKobo,
+        digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo,
         requiredKycDocs: serviceZones.requiredKycDocs,
         isActive: serviceZones.isActive
       })
@@ -97,6 +103,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         currency: serviceZones.currency,
         pricingMode: serviceZones.pricingMode,
         stateLevyKobo: serviceZones.stateLevyKobo,
+        digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo,
         requiredKycDocs: serviceZones.requiredKycDocs
       })
       .from(serviceZones)
@@ -226,6 +233,69 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         resourceId: existing.id,
         beforeState: { pricingMode: existing.pricingMode },
         afterState: { pricingMode: body.data.pricingMode },
+        ipAddress: request.ip ?? null,
+        userAgent: request.headers["user-agent"] ?? null
+      });
+
+      return reply.code(200).send({ zone: updated });
+    }
+  );
+
+  /**
+   * PATCH /v1/admin/zones/:id/booking-fee
+   * Configures the transparent rider booking fee on Paystack digital rides (audit logged).
+   */
+  app.patch(
+    "/v1/admin/zones/:id/booking-fee",
+    { preHandler: [guards.requireRoles("ADMIN", "FINANCE")] },
+    async (request, reply) => {
+      const params = z.object({ id: z.string().uuid() }).safeParse(request.params);
+      const body = patchBookingFeeBodySchema.safeParse(request.body);
+
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid zone ID or booking fee." }
+        });
+      }
+
+      const [existing] = await db
+        .select({
+          id: serviceZones.id,
+          digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo
+        })
+        .from(serviceZones)
+        .where(eq(serviceZones.id, params.data.id))
+        .limit(1);
+
+      if (!existing) {
+        return reply.code(404).send({
+          error: { code: "ZONE_NOT_FOUND", message: "Service zone not found." }
+        });
+      }
+
+      const [updated] = await db
+        .update(serviceZones)
+        .set({
+          digitalBookingFeeKobo: body.data.digitalBookingFeeKobo,
+          updatedAt: new Date()
+        })
+        .where(eq(serviceZones.id, existing.id))
+        .returning({
+          id: serviceZones.id,
+          slug: serviceZones.slug,
+          name: serviceZones.name,
+          digitalBookingFeeKobo: serviceZones.digitalBookingFeeKobo,
+          updatedAt: serviceZones.updatedAt
+        });
+
+      await recordAuditLog(db, {
+        actorUserId: request.authUser!.sub,
+        actorRole: request.authUser!.role,
+        action: "ZONE_BOOKING_FEE_UPDATED",
+        resourceType: "service_zone",
+        resourceId: existing.id,
+        beforeState: { digitalBookingFeeKobo: existing.digitalBookingFeeKobo },
+        afterState: { digitalBookingFeeKobo: body.data.digitalBookingFeeKobo },
         ipAddress: request.ip ?? null,
         userAgent: request.headers["user-agent"] ?? null
       });

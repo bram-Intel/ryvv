@@ -58,8 +58,9 @@ describe("Phase 1 Live Integration (PostGIS + Redis + Multi-Channel OTP + Zones 
       method: "GET",
       url: "/v1/zones/resolve?lat=9.0765&lng=7.4796"
     });
-    expect(abujaRes.statusCode).toBe(200);
-    expect(abujaRes.json<{ zone: { slug: string } }>().zone.slug).toBe("abuja");
+    // Abuja is preserved in DB with is_active = false for Lagos-first commercial launch
+    expect(abujaRes.statusCode).toBe(404);
+    expect(abujaRes.json<{ error: { code: string } }>().error.code).toBe("OUTSIDE_SERVICE_AREA");
 
     const londonRes = await app.inject({
       method: "GET",

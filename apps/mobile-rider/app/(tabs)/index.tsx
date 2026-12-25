@@ -42,7 +42,7 @@ export default function RiderHomeHubScreen() {
   const { session, api } = useRyvvAuth();
   const router = useRouter();
 
-  const [citySlug, setCitySlug] = useState<"lagos" | "abuja">("lagos");
+  const citySlug = "lagos" as const;
   const [showPromoPill, setShowPromoPill] = useState(true);
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoApplied, setPromoApplied] = useState(false);
@@ -134,18 +134,15 @@ export default function RiderHomeHubScreen() {
             {getTimeGreeting(session?.user.fullName)}
           </Text>
 
-          <Pressable
-            onPress={() => setCitySlug((c) => (c === "lagos" ? "abuja" : "lagos"))}
+          <View
             style={[
               styles.cityChip,
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
             <View style={[styles.cityDot, { backgroundColor: theme.brand.primary }]} />
-            <Text style={[styles.cityChipText, { color: theme.text.primary }]}>
-              {citySlug === "lagos" ? "Lagos" : "Abuja"}
-            </Text>
-          </Pressable>
+            <Text style={[styles.cityChipText, { color: theme.text.primary }]}>Lagos</Text>
+          </View>
         </View>
 
         {/* 3 Crisp 3D Service Tiles */}
@@ -320,10 +317,10 @@ export default function RiderHomeHubScreen() {
               </Text>
 
               {[
-                { label: "Applies to", value: "RYVV Ride (Lagos & Abuja)" },
+                { label: "Applies to", value: "RYVV Go (Lagos launch)" },
                 { label: "Maximum promo per ride", value: "₦3,000" },
                 { label: "Uses remaining", value: "2 / 2" },
-                { label: "Accepted payment methods", value: "Cash, RYVV Wallet" }
+                { label: "Accepted payment methods", value: "Cash, Paystack (Card / Transfer)" }
               ].map((row) => (
                 <View
                   key={row.label}

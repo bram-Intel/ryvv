@@ -34,6 +34,7 @@ import {
   updateCategoryCommission,
   updateDriverLoyaltyCommission,
   updateDriverStatus,
+  updateZoneBookingFee,
   type AdminDriverRow,
   type AdminSession,
   type AdminVehicleCategory,
@@ -212,6 +213,24 @@ export function OpsDashboard({
           : `Loyalty override cleared for ${drv.fullName ?? "driver"} (audit logged).`
       );
       await loadAll();
+    } catch (err) {
+      showToast("err", (err as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleBookingFeeUpdate = async (zone: AdminZone, feeKobo: number) => {
+    setBusyKey(`fee:${zone.id}`);
+    try {
+      await updateZoneBookingFee(session.accessToken, zone.id, feeKobo);
+      setZones((prev) =>
+        prev.map((z) => (z.id === zone.id ? { ...z, digitalBookingFeeKobo: feeKobo } : z))
+      );
+      showToast(
+        "ok",
+        `${zone.name} digital payment booking fee updated to ${formatNgnFromKobo(feeKobo)} (audit logged).`
+      );
     } catch (err) {
       showToast("err", (err as Error).message);
     } finally {
@@ -556,9 +575,36 @@ export function OpsDashboard({
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-ink-muted">
-                          State trip levy: {formatNgnFromKobo(zone.stateLevyKobo)} · Switching mode
-                          takes effect live for all new rides (zero app redeploy).
+                          State trip levy: {formatNgnFromKobo(zone.stateLevyKobo)} · Digital
+                          Paystack fee:{" "}
+                          <strong className="text-ink-primary">
+                            {formatNgnFromKobo(zone.digitalBookingFeeKobo ?? 15_000)}
+                          </strong>{" "}
+                          · Switching mode takes effect live (zero app redeploy).
                         </p>
+                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                          <span className="text-[11px] font-semibold text-ink-muted">
+                            Digital booking fee:
+                          </span>
+                          {[0, 10_000, 15_000].map((feeKobo) => {
+                            const selected = (zone.digitalBookingFeeKobo ?? 15_000) === feeKobo;
+                            return (
+                              <button
+                                key={feeKobo}
+                                type="button"
+                                disabled={busyKey === `fee:${zone.id}`}
+                                onClick={() => void handleBookingFeeUpdate(zone, feeKobo)}
+                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors ${
+                                  selected
+                                    ? "border-brand-primary bg-tint text-ink-accent"
+                                    : "border-line-subtle bg-canvas text-ink-secondary hover:border-brand-primary"
+                                }`}
+                              >
+                                {feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
 
                       {/* 1-Click Live Pricing Mode Toggle (BIDDING | FIXED | HYBRID) */}
