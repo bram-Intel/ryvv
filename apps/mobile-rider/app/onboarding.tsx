@@ -18,12 +18,12 @@ export default function RiderOnboardingScreen() {
             style={[
               styles.logoContainer,
               isDark && {
-                backgroundColor: "#FFFFFF",
+                backgroundColor: theme.bg.inverse,
                 borderRadius: 32,
                 padding: 16,
                 borderWidth: 1,
-                borderColor: "rgba(24, 160, 251, 0.28)",
-                shadowColor: "#0B4FD9",
+                borderColor: theme.border.brand,
+                shadowColor: theme.brand.gradientFrom,
                 shadowOpacity: 0.32,
                 shadowRadius: 24,
                 shadowOffset: { width: 0, height: 10 },
@@ -56,10 +56,18 @@ export default function RiderOnboardingScreen() {
             <Svg width={320} height={84} viewBox="0 0 320 84" style={styles.horizonSvg}>
               <Defs>
                 <LinearGradient id="ryvvHorizonLine" x1="0" y1="0" x2="1" y2="0">
-                  <Stop offset="0" stopColor="#0B4FD9" stopOpacity="0" />
-                  <Stop offset="0.35" stopColor="#0B4FD9" stopOpacity={isDark ? "0.65" : "0.35"} />
-                  <Stop offset="0.65" stopColor="#18A0FB" stopOpacity={isDark ? "0.85" : "0.55"} />
-                  <Stop offset="1" stopColor="#18A0FB" stopOpacity="0" />
+                  <Stop offset="0" stopColor={theme.brand.gradientFrom} stopOpacity="0" />
+                  <Stop
+                    offset="0.35"
+                    stopColor={theme.brand.gradientFrom}
+                    stopOpacity={isDark ? "0.65" : "0.35"}
+                  />
+                  <Stop
+                    offset="0.65"
+                    stopColor={theme.brand.gradientTo}
+                    stopOpacity={isDark ? "0.85" : "0.55"}
+                  />
+                  <Stop offset="1" stopColor={theme.brand.gradientTo} stopOpacity="0" />
                 </LinearGradient>
               </Defs>
               <Ellipse
@@ -67,7 +75,7 @@ export default function RiderOnboardingScreen() {
                 cy="58"
                 rx="96"
                 ry="12"
-                fill={isDark ? "rgba(24, 160, 251, 0.16)" : "rgba(11, 79, 217, 0.08)"}
+                fill={theme.bg.subtleTint}
               />
               <Path
                 d="M12 68 Q160 44 308 68"

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 import {
   ActivityIndicator,
   Platform,
@@ -9,6 +9,7 @@ import {
   type ViewStyle
 } from "react-native";
 import * as Haptics from "expo-haptics";
+import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { RYVV_RADII, RYVV_TOUCH_TARGETS } from "@ryvv/ui-tokens";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 
@@ -36,7 +37,10 @@ export function RyvvButton({
   accessibilityLabel?: string;
 }) {
   const { theme } = useRyvvTheme();
+  const rawId = useId();
+  const gradientId = `ryvv-btn-grad-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const isDisabled = disabled || loading;
+  const isPrimary = variant === "primary";
 
   const handlePress = () => {
     if (Platform.OS !== "web") {
@@ -76,16 +80,41 @@ export function RyvvButton({
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [
         styles.base,
+        isPrimary && {
+          shadowColor: theme.brand.gradientFrom,
+          shadowOpacity: 0.28,
+          shadowRadius: 12,
+          shadowOffset: { width: 0, height: 5 },
+          elevation: 5
+        },
         {
           backgroundColor: bg,
           borderColor,
           borderWidth: variant === "secondary" ? 1 : 0,
           opacity: isDisabled ? 0.52 : pressed ? 0.88 : 1,
-          borderRadius: variant === "primary" ? RYVV_RADII.pill : RYVV_RADII.input
+          borderRadius: isPrimary ? RYVV_RADII.pill : RYVV_RADII.input
         },
         style
       ]}
     >
+      {isPrimary ? (
+        <Svg
+          pointerEvents="none"
+          width="100%"
+          height="100%"
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          style={StyleSheet.absoluteFill}
+        >
+          <Defs>
+            <LinearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
+              <Stop offset="0" stopColor={theme.brand.gradientFrom} />
+              <Stop offset="1" stopColor={theme.brand.gradientTo} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
+        </Svg>
+      ) : null}
       {loading ? (
         <ActivityIndicator size="small" color={textColor} />
       ) : (
@@ -109,7 +138,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8
+    gap: 8,
+    overflow: "hidden",
+    position: "relative"
   },
   label: {
     fontSize: 15,
