@@ -10,6 +10,10 @@ import { R2StorageService } from "./modules/drivers/storage-service.js";
 import { GeoMatchingService } from "./modules/geo/geo-service.js";
 import { createAuthGuards } from "./modules/identity/auth-guard.js";
 import { registerAuthRoutes } from "./modules/identity/auth-routes.js";
+import {
+  createGoogleOAuthVerifier,
+  type GoogleOAuthVerifier
+} from "./modules/identity/google-oauth.js";
 import { JwtService } from "./modules/identity/jwt.js";
 import { MultiChannelOtpDispatcher } from "./modules/identity/otp-providers.js";
 import { registerFinanceRoutes } from "./modules/ledger/finance-routes.js";
@@ -24,6 +28,7 @@ export interface BuildAppOptions {
   envOverrides?: Partial<AppEnv>;
   /** Set false for isolated unit tests that don't require live Postgres/Redis */
   connectInfra?: boolean;
+  googleOAuthVerifier?: GoogleOAuthVerifier;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -52,6 +57,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
     const jwtService = new JwtService(env);
     const otpDispatcher = new MultiChannelOtpDispatcher(env);
+    const googleOAuthVerifier = options.googleOAuthVerifier ?? createGoogleOAuthVerifier(env);
     const guards = createAuthGuards(jwtService);
     const geoService = new GeoMatchingService(redis.client);
     const storageService = new R2StorageService(env);
@@ -81,6 +87,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       env,
       jwtService,
       otpDispatcher,
+      googleOAuthVerifier,
       guards
     });
 

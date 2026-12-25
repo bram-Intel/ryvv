@@ -30,6 +30,8 @@ const envSchema = z.object({
   TERMII_SENDER_ID: z.string().default("RYVV"),
   RESEND_API_KEY: z.string().optional(),
   EMAIL_FROM: z.string().default("RYVV <no-reply@send.ryvv.net>"),
+  /** Comma-separated Google OAuth 2.0 Client IDs (Web, Android, iOS) for server-side ID token verification */
+  GOOGLE_OAUTH_CLIENT_IDS: z.string().optional(),
   R2_ACCOUNT_ID: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),

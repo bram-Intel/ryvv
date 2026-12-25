@@ -66,6 +66,14 @@ export const refreshTokenSchema = z.object({
 
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
 
+export const googleOAuthSchema = z.object({
+  idToken: z.string().min(20).max(4096),
+  intendedRole: z.enum(["RIDER", "DRIVER"]).default("RIDER"),
+  deviceInfo: z.string().max(255).optional()
+});
+
+export type GoogleOAuthInput = z.infer<typeof googleOAuthSchema>;
+
 export const authUserSummarySchema = z.object({
   id: z.string().uuid(),
   role: z.enum(USER_ROLES),

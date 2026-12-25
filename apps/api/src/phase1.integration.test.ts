@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditLogs, createDbConnection, desc, eq, runMigrations, seedDatabase } from "@ryvv/db";
 import { buildApp } from "./app.js";
+import { GoogleOAuthError } from "./modules/identity/google-oauth.js";
 
 const DATABASE_URL =
   process.env.DATABASE_URL ?? "postgresql://ryvv:ryvv_dev_password@localhost:5432/ryvv_dev";
@@ -227,6 +228,87 @@ describe("Phase 1 Live Integration (PostGIS + Redis + Multi-Channel OTP + Zones 
       expect(latestAudit!.resourceId).toBe(lagosId);
     } finally {
       await conn.close();
+    }
+  });
+
+  it("verifies Google OAuth ID tokens, creates verified users, logs audit trail, and rejects invalid/unverified tokens", async () => {
+    const oauthEmail = `google-oauth-${Date.now()}@ryvv.test`;
+    const oauthApp = buildApp({
+      envOverrides: {
+        NODE_ENV: "test",
+        DATABASE_URL,
+        REDIS_URL,
+        OTP_DEV_BYPASS: true
+      },
+      connectInfra: true,
+      googleOAuthVerifier: {
+        async verifyIdToken(idToken) {
+          if (idToken === "unverified-google-id-token-0001") {
+            throw new GoogleOAuthError(401, "GOOGLE_EMAIL_UNVERIFIED", "Email unverified");
+          }
+          return {
+            sub: "google-sub-1234567890",
+            email: oauthEmail,
+            emailVerified: true,
+            fullName: "Adaeze Google Rider",
+            avatarUrl: "https://lh3.googleusercontent.com/a/default-user"
+          };
+        }
+      }
+    });
+
+    await oauthApp.ready();
+    try {
+      const rejected = await oauthApp.inject({
+        method: "POST",
+        url: "/v1/auth/oauth/google",
+        payload: { idToken: "unverified-google-id-token-0001", intendedRole: "RIDER" }
+      });
+      expect(rejected.statusCode).toBe(401);
+      expect(rejected.json<{ error: { code: string } }>().error.code).toBe(
+        "GOOGLE_EMAIL_UNVERIFIED"
+      );
+
+      const okRes = await oauthApp.inject({
+        method: "POST",
+        url: "/v1/auth/oauth/google",
+        payload: { idToken: "valid-google-id-token-00000001", intendedRole: "RIDER" }
+      });
+      expect(okRes.statusCode).toBe(200);
+      const session = okRes.json<{
+        accessToken: string;
+        refreshToken: string;
+        isNewUser: boolean;
+        user: { email: string; emailVerified: boolean; fullName: string; role: string };
+      }>();
+      expect(session.isNewUser).toBe(true);
+      expect(session.accessToken.length).toBeGreaterThan(20);
+      expect(session.user.email).toBe(oauthEmail);
+      expect(session.user.emailVerified).toBe(true);
+      expect(session.user.fullName).toBe("Adaeze Google Rider");
+
+      const repeatRes = await oauthApp.inject({
+        method: "POST",
+        url: "/v1/auth/oauth/google",
+        payload: { idToken: "valid-google-id-token-00000001", intendedRole: "RIDER" }
+      });
+      expect(repeatRes.statusCode).toBe(200);
+      expect(repeatRes.json<{ isNewUser: boolean }>().isNewUser).toBe(false);
+
+      const conn = createDbConnection(DATABASE_URL, { maxConnections: 1 });
+      try {
+        const [auditRow] = await conn.db
+          .select()
+          .from(auditLogs)
+          .where(eq(auditLogs.action, "AUTH_GOOGLE_OAUTH_VERIFIED"))
+          .orderBy(desc(auditLogs.createdAt))
+          .limit(1);
+        expect(auditRow).toBeDefined();
+      } finally {
+        await conn.close();
+      }
+    } finally {
+      await oauthApp.close();
     }
   });
 });

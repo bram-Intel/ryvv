@@ -390,6 +390,21 @@ export class RyvvMobileApiClient {
     });
   }
 
+  signInWithGoogle(params: {
+    idToken: string;
+    intendedRole: "RIDER" | "DRIVER";
+    deviceInfo?: string;
+  }) {
+    return this.request<MobileSession & { isNewUser: boolean }>("/v1/auth/oauth/google", {
+      method: "POST",
+      body: {
+        ...params,
+        deviceInfo: params.deviceInfo ?? `${Platform.OS}-ryvv`
+      },
+      auth: false
+    });
+  }
+
   logout(refreshToken: string) {
     return this.request<{ loggedOut: boolean }>("/v1/auth/logout", {
       method: "POST",

@@ -11,6 +11,7 @@ import {
   type RyvvDatabase
 } from "@ryvv/db";
 import {
+  googleOAuthSchema,
   normalizePhoneE164,
   refreshTokenSchema,
   requestOtpSchema,
@@ -28,6 +29,7 @@ import {
 import type { RedisService } from "../../lib/redis.js";
 import { recordAuditLog } from "../audit/audit-service.js";
 import type { createAuthGuards } from "./auth-guard.js";
+import { GoogleOAuthError, type GoogleOAuthVerifier } from "./google-oauth.js";
 import type { JwtService } from "./jwt.js";
 import type { MultiChannelOtpDispatcher } from "./otp-providers.js";
 
@@ -39,11 +41,12 @@ export interface AuthRoutesDeps {
   env: AppEnv;
   jwtService: JwtService;
   otpDispatcher: MultiChannelOtpDispatcher;
+  googleOAuthVerifier: GoogleOAuthVerifier;
   guards: ReturnType<typeof createAuthGuards>;
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, redis, env, jwtService, otpDispatcher, guards } = deps;
+  const { db, redis, env, jwtService, otpDispatcher, googleOAuthVerifier, guards } = deps;
 
   /** POST /v1/auth/otp/request — Multi-channel OTP (WHATSAPP | SMS | EMAIL) */
   app.post("/v1/auth/otp/request", async (request, reply) => {
@@ -285,6 +288,132 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       accessToken,
       refreshToken,
       expiresInSeconds: env.JWT_ACCESS_TTL_SECONDS,
+      user: {
+        id: userRecord.id,
+        role: userRecord.role,
+        phoneE164: userRecord.phoneE164,
+        email: userRecord.email,
+        fullName: userRecord.fullName,
+        phoneVerified: Boolean(userRecord.phoneVerifiedAt),
+        emailVerified: Boolean(userRecord.emailVerifiedAt)
+      }
+    });
+  });
+
+  /** POST /v1/auth/oauth/google — Verifies Google ID token & issues RYVV rotated JWT session */
+  app.post("/v1/auth/oauth/google", async (request, reply) => {
+    const parsed = googleOAuthSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: { code: "VALIDATION_ERROR", details: parsed.error.flatten() }
+      });
+    }
+
+    const ip = request.ip ?? "unknown";
+    const ipLimit = await redis.checkRateLimit(
+      `oauth:google:ip:${ip}`,
+      env.NODE_ENV === "production" ? 40 : 500,
+      3600
+    );
+    if (!ipLimit.allowed) {
+      return reply.code(429).send({
+        error: {
+          code: "RATE_LIMITED",
+          message: "Too many sign-in attempts from this network.",
+          retryAfterSeconds: ipLimit.retryAfterSeconds
+        }
+      });
+    }
+
+    let identity;
+    try {
+      identity = await googleOAuthVerifier.verifyIdToken(parsed.data.idToken);
+    } catch (err) {
+      if (err instanceof GoogleOAuthError) {
+        return reply.code(err.statusCode).send({
+          error: { code: err.code, message: err.message }
+        });
+      }
+      throw err;
+    }
+
+    const now = new Date();
+    const [existingUser] = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, identity.email))
+      .limit(1);
+
+    let userRecord = existingUser;
+    if (!userRecord) {
+      const [created] = await db
+        .insert(users)
+        .values({
+          phoneE164: null,
+          email: identity.email,
+          phoneVerifiedAt: null,
+          emailVerifiedAt: now,
+          fullName: identity.fullName,
+          avatarUrl: identity.avatarUrl,
+          role: parsed.data.intendedRole
+        })
+        .returning();
+      userRecord = created!;
+    } else {
+      if (!userRecord.isActive || userRecord.deletedAt) {
+        return reply.code(403).send({
+          error: { code: "ACCOUNT_DISABLED", message: "This account is currently disabled." }
+        });
+      }
+      const [updated] = await db
+        .update(users)
+        .set({
+          emailVerifiedAt: userRecord.emailVerifiedAt ?? now,
+          fullName: userRecord.fullName ?? identity.fullName,
+          avatarUrl: userRecord.avatarUrl ?? identity.avatarUrl,
+          updatedAt: now
+        })
+        .where(eq(users.id, userRecord.id))
+        .returning();
+      userRecord = updated!;
+    }
+
+    const refreshToken = generateOpaqueToken();
+    const familyId = crypto.randomUUID();
+    const refreshExpiresAt = new Date(Date.now() + env.JWT_REFRESH_TTL_SECONDS * 1_000);
+
+    await db.insert(refreshSessions).values({
+      userId: userRecord.id,
+      familyId,
+      tokenHash: sha256Hex(refreshToken),
+      deviceInfo: parsed.data.deviceInfo ?? null,
+      ipAddress: request.ip ?? null,
+      expiresAt: refreshExpiresAt
+    });
+
+    const accessToken = await jwtService.signAccessToken({
+      sub: userRecord.id,
+      role: userRecord.role,
+      phoneVerified: Boolean(userRecord.phoneVerifiedAt),
+      emailVerified: Boolean(userRecord.emailVerifiedAt)
+    });
+
+    await recordAuditLog(db, {
+      actorUserId: userRecord.id,
+      actorRole: userRecord.role,
+      action: "AUTH_GOOGLE_OAUTH_VERIFIED",
+      resourceType: "user",
+      resourceId: userRecord.id,
+      afterState: { provider: "google", isNewUser: !existingUser },
+      ipAddress: request.ip ?? null,
+      userAgent: request.headers["user-agent"] ?? null
+    });
+
+    return reply.code(200).send({
+      accessToken,
+      refreshToken,
+      expiresInSeconds: env.JWT_ACCESS_TTL_SECONDS,
+      isNewUser: !existingUser,
       user: {
         id: userRecord.id,
         role: userRecord.role,

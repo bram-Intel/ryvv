@@ -11,6 +11,7 @@ import {
   type ImageSourcePropType
 } from "react-native";
 import { ArrowLeft, Mail, MessageSquare, Smartphone } from "lucide-react-native";
+import Svg, { Path } from "react-native-svg";
 import type { OtpChannel } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import { useRyvvAuth } from "../auth/AuthProvider";
@@ -26,7 +27,8 @@ import { RyvvButton } from "./RyvvButton";
 export function RyvvOtpAuthScreen({
   intendedRole,
   onSuccess,
-  onBack
+  onBack,
+  onGoogleIdTokenRequest
 }: {
   intendedRole: "RIDER" | "DRIVER";
   appSubtitle?: string;
@@ -34,6 +36,8 @@ export function RyvvOtpAuthScreen({
   logoSource?: ImageSourcePropType;
   onSuccess?: (isNewUser: boolean) => void;
   onBack?: () => void;
+  /** Optional native Google OAuth provider callback returning a Google ID token */
+  onGoogleIdTokenRequest?: () => Promise<string | null>;
 }) {
   const { theme } = useRyvvTheme();
   const { api, setSession, updateUser } = useRyvvAuth();
@@ -122,6 +126,36 @@ export function RyvvOtpAuthScreen({
     } catch {
       await updateUser({ fullName: trimmed });
       onSuccess?.(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGooglePress = async () => {
+    setError(null);
+    if (!onGoogleIdTokenRequest) {
+      setError(
+        "Google Sign-In is ready on the server — add your OAuth Client IDs from Google Cloud Console to activate one-tap sign-in."
+      );
+      return;
+    }
+    setLoading(true);
+    try {
+      const idToken = await onGoogleIdTokenRequest();
+      if (!idToken) return;
+      const session = await api.signInWithGoogle({
+        idToken,
+        intendedRole,
+        deviceInfo: `${Platform.OS}-ryvv`
+      });
+      await setSession(session);
+      if (!session.user.fullName) {
+        setStep("NAME");
+      } else {
+        onSuccess?.(session.isNewUser);
+      }
+    } catch (err) {
+      setError((err as Error).message);
     } finally {
       setLoading(false);
     }
@@ -243,6 +277,39 @@ export function RyvvOtpAuthScreen({
               </View>
 
               <View style={styles.altStack}>
+                <Pressable
+                  disabled={loading}
+                  onPress={() => void handleGooglePress()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Continue with Google"
+                  style={[
+                    styles.altPill,
+                    { borderColor: theme.border.strong, backgroundColor: theme.bg.canvas }
+                  ]}
+                >
+                  <Svg width={18} height={18} viewBox="0 0 24 24">
+                    <Path
+                      fill="#4285F4"
+                      d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                    />
+                    <Path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                    />
+                    <Path
+                      fill="#FBBC05"
+                      d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                    />
+                    <Path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                    />
+                  </Svg>
+                  <Text style={[styles.altPillText, { color: theme.text.primary }]}>
+                    Continue with Google
+                  </Text>
+                </Pressable>
+
                 {channel !== "WHATSAPP" ? (
                   <Pressable
                     onPress={() => {
