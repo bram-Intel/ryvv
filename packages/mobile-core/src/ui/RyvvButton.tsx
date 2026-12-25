@@ -1,10 +1,12 @@
-import React, { useId } from "react";
+import React, { useId, useState } from "react";
 import {
   ActivityIndicator,
   Platform,
   Pressable,
   StyleSheet,
   Text,
+  View,
+  type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle
 } from "react-native";
@@ -39,8 +41,21 @@ export function RyvvButton({
   const { theme } = useRyvvTheme();
   const rawId = useId();
   const gradientId = `ryvv-btn-grad-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const [boxSize, setBoxSize] = useState<{ width: number; height: number } | null>(null);
+
   const isDisabled = disabled || loading;
   const isPrimary = variant === "primary";
+
+  const handleLayout = (event: LayoutChangeEvent) => {
+    const { width, height } = event.nativeEvent.layout;
+    if (width > 0 && height > 0) {
+      setBoxSize((prev) =>
+        prev && Math.abs(prev.width - width) < 0.5 && Math.abs(prev.height - height) < 0.5
+          ? prev
+          : { width, height }
+      );
+    }
+  };
 
   const handlePress = () => {
     if (Platform.OS !== "web") {
@@ -51,7 +66,7 @@ export function RyvvButton({
 
   const bg =
     variant === "primary"
-      ? theme.brand.primary
+      ? theme.brand.gradientFrom
       : variant === "danger"
         ? theme.semantic.dangerText
         : variant === "secondary"
@@ -75,11 +90,12 @@ export function RyvvButton({
   return (
     <Pressable
       onPress={handlePress}
+      onLayout={isPrimary ? handleLayout : undefined}
       disabled={isDisabled}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
       style={({ pressed }) => [
-        styles.base,
+        styles.outer,
         isPrimary && {
           shadowColor: theme.brand.gradientFrom,
           shadowOpacity: 0.28,
@@ -97,50 +113,65 @@ export function RyvvButton({
         style
       ]}
     >
-      {isPrimary ? (
+      {isPrimary && boxSize ? (
         <Svg
           pointerEvents="none"
-          width="100%"
-          height="100%"
-          viewBox="0 0 100 100"
-          preserveAspectRatio="none"
-          style={StyleSheet.absoluteFill}
+          width={Math.ceil(boxSize.width)}
+          height={Math.ceil(boxSize.height)}
+          style={styles.gradientFill}
         >
           <Defs>
-            <LinearGradient id={gradientId} x1="0" y1="0" x2="1" y2="1">
-              <Stop offset="0" stopColor={theme.brand.gradientFrom} />
-              <Stop offset="1" stopColor={theme.brand.gradientTo} />
+            <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <Stop offset="0%" stopColor={theme.brand.gradientFrom} />
+              <Stop offset="100%" stopColor={theme.brand.gradientTo} />
             </LinearGradient>
           </Defs>
-          <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
+          <Rect
+            x="0"
+            y="0"
+            width={Math.ceil(boxSize.width)}
+            height={Math.ceil(boxSize.height)}
+            fill={`url(#${gradientId})`}
+          />
         </Svg>
       ) : null}
-      {loading ? (
-        <ActivityIndicator size="small" color={textColor} />
-      ) : (
-        <>
-          {leftIcon}
-          <Text style={[styles.label, { color: textColor }]} numberOfLines={1}>
-            {label}
-          </Text>
-          {rightIcon}
-        </>
-      )}
+
+      <View style={styles.content}>
+        {loading ? (
+          <ActivityIndicator size="small" color={textColor} />
+        ) : (
+          <>
+            {leftIcon}
+            <Text style={[styles.label, { color: textColor }]} numberOfLines={1}>
+              {label}
+            </Text>
+            {rightIcon}
+          </>
+        )}
+      </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  base: {
-    minHeight: Math.max(48, RYVV_TOUCH_TARGETS.minPx),
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+  outer: {
+    minHeight: Math.max(50, RYVV_TOUCH_TARGETS.minPx),
+    overflow: "hidden",
+    position: "relative",
+    justifyContent: "center"
+  },
+  gradientFill: {
+    position: "absolute",
+    top: 0,
+    left: 0
+  },
+  content: {
+    paddingHorizontal: 22,
+    paddingVertical: 13,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    overflow: "hidden",
-    position: "relative"
+    gap: 8
   },
   label: {
     fontSize: 15,
