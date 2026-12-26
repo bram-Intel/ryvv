@@ -54,6 +54,9 @@ export function RyvvOtpAuthScreen({
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
 
+  const emailInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const phoneInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const nameInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const otpInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   const resolvedTarget = () => {
@@ -248,8 +251,15 @@ export function RyvvOtpAuthScreen({
                 </Text>
               </View>
 
-              {/* Signature RYVV Unified Sculpted Field (no separate boring country box!) */}
-              <View
+              {/* Signature RYVV Unified Sculpted Field (tap anywhere in card to focus) */}
+              <Pressable
+                onPress={() => {
+                  if (channel === "EMAIL") {
+                    emailInputRef.current?.focus();
+                  } else {
+                    phoneInputRef.current?.focus();
+                  }
+                }}
                 style={[
                   styles.unifiedField,
                   {
@@ -272,15 +282,18 @@ export function RyvvOtpAuthScreen({
 
                 {channel === "EMAIL" ? (
                   <TextInput
+                    ref={emailInputRef}
                     value={email}
                     onChangeText={setEmail}
                     onFocus={() => setFieldFocused(true)}
                     onBlur={() => setFieldFocused(false)}
                     autoCapitalize="none"
+                    autoCorrect={false}
                     keyboardType="email-address"
+                    returnKeyType="done"
                     placeholder="name@example.com"
                     placeholderTextColor={theme.text.muted}
-                    style={[styles.unifiedInputText, { color: theme.text.primary }]}
+                    style={[styles.unifiedInputFull, { color: theme.text.primary }]}
                   />
                 ) : (
                   <View style={styles.unifiedPhoneRow}>
@@ -302,18 +315,20 @@ export function RyvvOtpAuthScreen({
                     <View style={[styles.verticalSep, { backgroundColor: theme.border.subtle }]} />
 
                     <TextInput
+                      ref={phoneInputRef}
                       value={phoneLocal}
                       onChangeText={setPhoneLocal}
                       onFocus={() => setFieldFocused(true)}
                       onBlur={() => setFieldFocused(false)}
                       keyboardType="phone-pad"
+                      returnKeyType="done"
                       placeholder="809 111 2233"
                       placeholderTextColor={theme.text.muted}
                       style={[styles.unifiedInputText, { color: theme.text.primary }]}
                     />
                   </View>
                 )}
-              </View>
+              </Pressable>
 
               {error ? (
                 <Text style={[styles.errorText, { color: theme.semantic.dangerText }]}>
@@ -417,6 +432,7 @@ export function RyvvOtpAuthScreen({
                       setChannel("EMAIL");
                       setError(null);
                       setInfoNotice(null);
+                      setTimeout(() => emailInputRef.current?.focus(), 120);
                     }}
                     style={[
                       styles.altCard,
@@ -595,7 +611,8 @@ export function RyvvOtpAuthScreen({
                 </Text>
               </View>
 
-              <View
+              <Pressable
+                onPress={() => nameInputRef.current?.focus()}
                 style={[
                   styles.unifiedField,
                   {
@@ -608,6 +625,7 @@ export function RyvvOtpAuthScreen({
                   FULL NAME
                 </Text>
                 <TextInput
+                  ref={nameInputRef}
                   value={fullName}
                   onChangeText={setFullName}
                   onFocus={() => setFieldFocused(true)}
@@ -615,9 +633,9 @@ export function RyvvOtpAuthScreen({
                   autoFocus
                   placeholder={intendedRole === "DRIVER" ? "Chinedu Okafor" : "Adaeze Bello"}
                   placeholderTextColor={theme.text.muted}
-                  style={[styles.unifiedInputText, { color: theme.text.primary }]}
+                  style={[styles.unifiedInputFull, { color: theme.text.primary }]}
                 />
-              </View>
+              </Pressable>
             </View>
 
             <View style={styles.bottomDock}>
@@ -733,12 +751,20 @@ const styles = StyleSheet.create({
     width: 1,
     height: 22
   },
+  unifiedInputFull: {
+    width: "100%",
+    minHeight: 36,
+    fontSize: 18,
+    fontWeight: "700",
+    paddingVertical: 4
+  },
   unifiedInputText: {
     flex: 1,
     minWidth: 0,
+    minHeight: 36,
     fontSize: 18,
     fontWeight: "700",
-    paddingVertical: 2
+    paddingVertical: 4
   },
   dividerRow: {
     flexDirection: "row",
