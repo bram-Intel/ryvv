@@ -11,22 +11,19 @@ import {
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  type LayoutChangeEvent
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import * as Location from "expo-location";
 import {
   ArrowLeft,
-  Banknote,
   Clock,
-  CreditCard,
   MapPin,
   Minus,
   Plus,
   Search,
-  Share2,
-  ShieldAlert,
   X
 } from "lucide-react-native";
 import {
@@ -39,7 +36,12 @@ import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   getCityLandmarks,
   RyvvButton,
+  RyvvCardWaveIcon,
+  RyvvCashIcon,
+  RyvvIconBadge,
   RyvvInteractiveMap,
+  RyvvRadarShareIcon,
+  RyvvSosBeaconIcon,
   useRyvvAuth,
   useRyvvTheme,
   type CachedPlaceResult,
@@ -59,7 +61,7 @@ export default function RiderMapBookingScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ city?: string; destId?: string }>();
 
-  const citySlug: "lagos" | "abuja" = params.city === "abuja" ? "abuja" : "lagos";
+  const citySlug = "lagos" as const;
   const cityLandmarks = useMemo(() => getCityLandmarks(citySlug), [citySlug]);
 
   const initialDest = useMemo(() => {
@@ -86,8 +88,16 @@ export default function RiderMapBookingScreen() {
   const [searchQuery, setSearchQuery] = useState("");
   const [cachedResults, setCachedResults] = useState<CachedPlaceResult[]>([]);
 
+  const [sheetHeight, setSheetHeight] = useState(350);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "err"; text: string } | null>(null);
+
+  const handleSheetLayout = (event: LayoutChangeEvent) => {
+    const nextH = Math.round(event.nativeEvent.layout.height);
+    if (nextH > 120 && Math.abs(nextH - sheetHeight) > 8) {
+      setSheetHeight(nextH);
+    }
+  };
 
   const syncActiveTrip = useCallback(async () => {
     try {
@@ -101,7 +111,7 @@ export default function RiderMapBookingScreen() {
             offerId: o.id,
             tripId: o.tripId,
             driverId: o.driverId,
-            driverName: "Verified RYVV Driver",
+            driverName: "RYVV Partner Driver",
             driverRating: 4.9,
             vehicleSummary: "Inspected RYVV Sedan",
             offeredFareKobo: o.offeredFareKobo,
@@ -154,6 +164,7 @@ export default function RiderMapBookingScreen() {
         payload.status === "NO_DRIVER_FOUND"
       ) {
         socket.leaveTripRoom(payload.tripId);
+        setNotice(null);
         void syncActiveTrip();
       }
     };
@@ -269,6 +280,7 @@ export default function RiderMapBookingScreen() {
   const handleAcceptOffer = async (offer: TripOfferPayload) => {
     if (!activeTrip) return;
     setBusy(true);
+    setNotice(null);
     try {
       const res = await api.acceptTripOffer(activeTrip.id, offer.offerId);
       setActiveTrip(res.trip);
@@ -283,6 +295,7 @@ export default function RiderMapBookingScreen() {
   const handleCancelTrip = async () => {
     if (!activeTrip) return;
     setBusy(true);
+    setNotice(null);
     try {
       await api.cancelTrip(activeTrip.id, "Cancelled by rider");
       socket.leaveTripRoom(activeTrip.id);
@@ -338,7 +351,7 @@ export default function RiderMapBookingScreen() {
         });
         setNotice({
           kind: "err",
-          text: `Emergency SOS sent (Ref #${res.incident.id.slice(0, 8)}). RYVV Safety Ops notified.`
+          text: `Emergency SOS logged (Ref #${res.incident.id.slice(0, 8)}). Safety Ops alerted.`
         });
       } finally {
         setBusy(false);
@@ -370,12 +383,14 @@ export default function RiderMapBookingScreen() {
     : 0;
   const totalWithFeeKobo =
     paymentMethod === "CARD" ? activeBaseFareKobo + digitalBookingFeeKobo : activeBaseFareKobo;
+  const atBidFloor = selectedTier ? proposedFareKobo <= selectedTier.minBidFareKobo : true;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg.canvas }]}>
-      {/* Upper Full-Bleed Interactive Map */}
-      <View style={styles.mapStage}>
+      {/* True 100% Edge-to-Edge Full-Screen Map (eliminates blank space under map completely!) */}
+      <View style={StyleSheet.absoluteFill}>
         <RyvvInteractiveMap
+          bottomOverlayInset={sheetHeight}
           pickup={
             activeTrip
               ? {
@@ -421,17 +436,20 @@ export default function RiderMapBookingScreen() {
         />
       </View>
 
-      {/* Bottom Interactive Sheet (inDrive-inspired clean layered UX) */}
+      {/* Floating Sculpted Bottom Sheet Seated Over Full-Screen Map */}
       <View
+        onLayout={handleSheetLayout}
         style={[
           styles.sheet,
           {
             backgroundColor: theme.bg.surfaceElevated,
-            borderTopColor: theme.border.subtle
+            borderColor: theme.border.subtle
           }
         ]}
       >
-        <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
+        <View style={styles.handleRow}>
+          <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
+        </View>
 
         <ScrollView
           contentContainerStyle={styles.sheetScroll}
@@ -461,13 +479,36 @@ export default function RiderMapBookingScreen() {
               >
                 {notice.text}
               </Text>
+              <Pressable onPress={() => setNotice(null)} hitSlop={10} accessibilityLabel="Dismiss">
+                <X size={15} color={theme.text.muted} />
+              </Pressable>
             </View>
           ) : null}
 
           {activeTrip ? (
             <View style={styles.activeBody}>
+              {/* Live Radar Status Strip */}
               <View style={styles.activeTop}>
-                <View style={{ flex: 1 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={styles.livePillRow}>
+                    <View
+                      style={[
+                        styles.radarDot,
+                        { backgroundColor: theme.brand.velocitySky }
+                      ]}
+                    />
+                    <Text style={[styles.liveEyebrow, { color: theme.text.brandAccent }]}>
+                      {activeTrip.status === "BIDDING_OPEN"
+                        ? "LIVE OFFER BROADCAST"
+                        : activeTrip.status === "ACCEPTED"
+                          ? "DRIVER EN ROUTE"
+                          : activeTrip.status === "DRIVER_ARRIVED"
+                            ? "DRIVER AT PICKUP"
+                            : activeTrip.status === "IN_PROGRESS"
+                              ? "TRIP IN PROGRESS"
+                              : "MATCHING DRIVER"}
+                    </Text>
+                  </View>
                   <Text style={[styles.activeHeading, { color: theme.text.primary }]}>
                     {activeTrip.status === "BIDDING_OPEN" && "Waiting for driver offers"}
                     {(activeTrip.status === "REQUESTED" ||
@@ -476,15 +517,26 @@ export default function RiderMapBookingScreen() {
                       "Finding a driver nearby"}
                     {activeTrip.status === "ACCEPTED" && "Driver is on the way"}
                     {activeTrip.status === "DRIVER_ARRIVED" && "Your driver has arrived"}
-                    {activeTrip.status === "IN_PROGRESS" && "On trip to destination"}
+                    {activeTrip.status === "IN_PROGRESS" && "Heading to destination"}
                   </Text>
                   <Text style={[styles.activeRoute, { color: theme.text.muted }]} numberOfLines={1}>
-                    {activeTrip.dropoffAddress}
+                    To {activeTrip.dropoffAddress}
                   </Text>
                 </View>
-                <Text style={[styles.activeFare, { color: theme.text.primary }]}>
-                  {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
-                </Text>
+
+                <View
+                  style={[
+                    styles.fareBadge,
+                    { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                  ]}
+                >
+                  <Text style={[styles.fareBadgeLabel, { color: theme.text.muted }]}>
+                    {activeTrip.paymentMethod === "CARD" ? "PAYSTACK" : "CASH"}
+                  </Text>
+                  <Text style={[styles.activeFare, { color: theme.text.primary }]}>
+                    {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
+                  </Text>
+                </View>
               </View>
 
               {activeTrip.pickupPin &&
@@ -500,10 +552,10 @@ export default function RiderMapBookingScreen() {
                       Pickup security PIN
                     </Text>
                     <Text style={[styles.pinHint, { color: theme.text.muted }]}>
-                      Share with your driver when boarding
+                      Share with your driver before boarding
                     </Text>
                   </View>
-                  <Text style={[styles.pinDigits, { color: theme.brand.primary }]}>
+                  <Text style={[styles.pinDigits, { color: theme.text.brandAccent }]}>
                     {activeTrip.pickupPin}
                   </Text>
                 </View>
@@ -512,9 +564,12 @@ export default function RiderMapBookingScreen() {
               {activeTrip.status === "BIDDING_OPEN" ? (
                 <View style={styles.offersList}>
                   {incomingOffers.length === 0 ? (
-                    <Text style={[styles.waitingText, { color: theme.text.muted }]}>
-                      Nearby verified drivers are viewing your{" "}
-                      {formatNgnFromKobo(activeTrip.proposedFareKobo)} offer.
+                    <Text style={[styles.waitingText, { color: theme.text.secondary }]}>
+                      Nearby Lagos drivers are viewing your{" "}
+                      <Text style={{ fontWeight: "800", color: theme.text.primary }}>
+                        {formatNgnFromKobo(activeTrip.proposedFareKobo)}
+                      </Text>{" "}
+                      offer right now.
                     </Text>
                   ) : (
                     incomingOffers.map((offer) => (
@@ -551,21 +606,53 @@ export default function RiderMapBookingScreen() {
                 </View>
               ) : null}
 
-              <View style={styles.tripButtons}>
-                <RyvvButton
-                  label="Share trip"
-                  variant="secondary"
+              {/* Profound, Deliberate RYVV Safety Console (Share Live Route + Emergency SOS) */}
+              <View style={styles.safetyDock}>
+                <Pressable
                   onPress={() => void handleShareTrip()}
-                  leftIcon={<Share2 size={15} color={theme.text.primary} />}
-                  style={{ flex: 1 }}
-                />
-                <RyvvButton
-                  label="SOS"
-                  variant="danger"
+                  style={[
+                    styles.shareTile,
+                    {
+                      backgroundColor: theme.bg.surface,
+                      borderColor: theme.border.subtle
+                    }
+                  ]}
+                >
+                  <RyvvIconBadge tone="success" size={40}>
+                    <RyvvRadarShareIcon size={20} color={theme.semantic.successText} />
+                  </RyvvIconBadge>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.safetyTileTitle, { color: theme.text.primary }]}>
+                      Share live route
+                    </Text>
+                    <Text style={[styles.safetyTileSub, { color: theme.text.muted }]} numberOfLines={1}>
+                      WhatsApp tracking link
+                    </Text>
+                  </View>
+                </Pressable>
+
+                <Pressable
                   onPress={handleSos}
-                  leftIcon={<ShieldAlert size={15} color="#FFFFFF" />}
-                  style={{ minWidth: 92 }}
-                />
+                  accessibilityRole="button"
+                  accessibilityLabel="Trigger Emergency SOS"
+                  style={[
+                    styles.sosTile,
+                    {
+                      backgroundColor: isDark ? "#2A1219" : "#FEF2F2",
+                      borderColor: isDark ? "rgba(248, 113, 113, 0.45)" : "#FCA5A5"
+                    }
+                  ]}
+                >
+                  <View style={styles.sosBeaconWrap}>
+                    <RyvvSosBeaconIcon size={20} color="#FFFFFF" />
+                  </View>
+                  <View style={{ minWidth: 0 }}>
+                    <Text style={[styles.sosTitle, { color: theme.semantic.dangerText }]}>
+                      SOS
+                    </Text>
+                    <Text style={[styles.sosSub, { color: theme.text.muted }]}>Alert Ops</Text>
+                  </View>
+                </Pressable>
               </View>
 
               {activeTrip.paymentMethod === "CARD" &&
@@ -579,28 +666,27 @@ export default function RiderMapBookingScreen() {
                   )}`}
                   loading={busy}
                   onPress={() => void handlePayWithPaystack()}
-                  leftIcon={<CreditCard size={15} color="#FFFFFF" />}
+                  leftIcon={<RyvvCardWaveIcon size={17} color="#FFFFFF" />}
                 />
               ) : null}
 
               {activeTrip.status !== "IN_PROGRESS" ? (
-                <RyvvButton
-                  label="Cancel request"
-                  variant="ghost"
+                <Pressable
                   disabled={busy}
                   onPress={() => void handleCancelTrip()}
-                />
+                  style={styles.cancelRow}
+                >
+                  <Text style={[styles.cancelText, { color: theme.text.muted }]}>
+                    Cancel ride request
+                  </Text>
+                </Pressable>
               ) : null}
             </View>
           ) : (
             <>
-              {/* Horizontal 3D Car Tier Strip (matching Screenshot 1) */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.tierStrip}
-              >
-                {(estimate?.estimates ?? []).map((tier) => {
+              {/* 3-Column Equal-Width Vehicle Grid — ALL 3 cars visible with ZERO horizontal scroll! */}
+              <View style={styles.tierGrid}>
+                {(estimate?.estimates ?? []).slice(0, 3).map((tier) => {
                   const active = tier.categoryId === selectedTier?.categoryId;
                   return (
                     <Pressable
@@ -610,19 +696,28 @@ export default function RiderMapBookingScreen() {
                         setProposedFareKobo(tier.recommendedFareKobo);
                       }}
                       style={[
-                        styles.tierTile,
+                        styles.tierCard,
                         {
                           backgroundColor: active ? theme.bg.subtleTint : theme.bg.surface,
-                          borderColor: active ? theme.brand.primary : theme.border.subtle
+                          borderColor: active ? theme.brand.velocitySky : theme.border.subtle
                         }
                       ]}
                     >
+                      <View
+                        style={[
+                          styles.tierTopBar,
+                          {
+                            backgroundColor: active ? theme.brand.velocitySky : "transparent"
+                          }
+                        ]}
+                      />
                       <Image
                         source={getFleetIconForCode(tier.code)}
                         style={styles.tierThumb}
                         resizeMode="contain"
                       />
                       <Text
+                        numberOfLines={1}
                         style={[
                           styles.tierLabel,
                           { color: active ? theme.text.brandAccent : theme.text.primary }
@@ -630,15 +725,18 @@ export default function RiderMapBookingScreen() {
                       >
                         {tier.name.replace(/^RYVV\s+/i, "")}
                       </Text>
-                      <Text style={[styles.tierFare, { color: theme.text.primary }]}>
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.tierFare, { color: theme.text.primary }]}
+                      >
                         {formatNgnFromKobo(tier.recommendedFareKobo)}
                       </Text>
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
 
-              {/* Calm "Where to & for how much?" Destination Field */}
+              {/* Sculpted Destination Bar */}
               <Pressable
                 onPress={() => setPickerTarget("dropoff")}
                 style={[
@@ -646,86 +744,165 @@ export default function RiderMapBookingScreen() {
                   { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                 ]}
               >
-                <Search size={19} color={theme.text.secondary} />
-                <View style={{ flex: 1 }}>
+                <RyvvIconBadge tone="brand" size={34}>
+                  <Search size={16} color={theme.text.brandAccent} />
+                </RyvvIconBadge>
+                <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={[styles.whereLabel, { color: theme.text.muted }]}>
-                    {isBidding ? "Where to & for how much?" : "Destination"}
+                    {isBidding ? "DESTINATION · SET YOUR FARE" : "DESTINATION"}
                   </Text>
                   <Text style={[styles.whereValue, { color: theme.text.primary }]} numberOfLines={1}>
                     {dropoff.name}
                   </Text>
                 </View>
                 {estimate ? (
-                  <Text style={[styles.distPill, { color: theme.text.muted }]}>
-                    {(estimate.route.distanceMeters / 1000).toFixed(1)} km
-                  </Text>
+                  <View
+                    style={[
+                      styles.distBadge,
+                      { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                    ]}
+                  >
+                    <Text style={[styles.distPill, { color: theme.text.secondary }]}>
+                      {(estimate.route.distanceMeters / 1000).toFixed(1)} km
+                    </Text>
+                  </View>
                 ) : null}
               </Pressable>
 
-              {/* Compact Fair Offer Stepper (Bidding mode) + Payment Toggle */}
-              <View style={styles.controlsRow}>
-                {isBidding && selectedTier ? (
-                  <View
-                    style={[
-                      styles.offerStepper,
-                      { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-                    ]}
-                  >
-                    <Pressable
-                      onPress={() =>
-                        setProposedFareKobo((p) =>
-                          Math.max(selectedTier.minBidFareKobo, p - BID_STEP_KOBO)
-                        )
-                      }
-                      style={[styles.stepCircle, { backgroundColor: theme.bg.canvas }]}
-                      accessibilityLabel="Decrease offer"
-                    >
-                      <Minus size={16} color={theme.text.primary} />
-                    </Pressable>
-
-                    <View style={styles.offerMid}>
-                      <Text style={[styles.offerCaption, { color: theme.text.muted }]}>Offer</Text>
-                      <Text style={[styles.offerNum, { color: theme.text.primary }]}>
-                        {formatNgnFromKobo(proposedFareKobo)}
-                      </Text>
-                    </View>
-
-                    <Pressable
-                      onPress={() => setProposedFareKobo((p) => p + BID_STEP_KOBO)}
-                      style={[styles.stepCircle, { backgroundColor: theme.brand.primary }]}
-                      accessibilityLabel="Increase offer"
-                    >
-                      <Plus size={16} color="#FFFFFF" />
-                    </Pressable>
-                  </View>
-                ) : null}
-
-                <Pressable
-                  onPress={() => setPaymentMethod((m) => (m === "CASH" ? "CARD" : "CASH"))}
+              {/* Pristine Symmetric Fair-Offer Dial (Bidding mode) */}
+              {isBidding && selectedTier ? (
+                <View
                   style={[
-                    styles.payChip,
+                    styles.offerDial,
                     { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                   ]}
                 >
-                  {paymentMethod === "CASH" ? (
-                    <Banknote size={17} color={theme.brand.primary} />
-                  ) : (
-                    <CreditCard size={17} color={theme.brand.primary} />
-                  )}
-                  <Text style={[styles.payChipText, { color: theme.text.primary }]}>
-                    {paymentMethod === "CASH" ? "Cash" : "Paystack"}
-                  </Text>
+                  <Pressable
+                    disabled={atBidFloor}
+                    onPress={() =>
+                      setProposedFareKobo((p) =>
+                        Math.max(selectedTier.minBidFareKobo, p - BID_STEP_KOBO)
+                      )
+                    }
+                    accessibilityLabel="Decrease offer by 200 Naira"
+                    style={[
+                      styles.dialStepBtn,
+                      {
+                        backgroundColor: theme.bg.canvas,
+                        borderColor: theme.border.strong,
+                        opacity: atBidFloor ? 0.38 : 1
+                      }
+                    ]}
+                  >
+                    <Minus size={14} color={theme.text.primary} />
+                    <Text style={[styles.dialStepLabel, { color: theme.text.primary }]}>₦200</Text>
+                  </Pressable>
+
+                  <View style={styles.offerCenter}>
+                    <Text style={[styles.offerCaption, { color: theme.text.muted }]}>
+                      YOUR FAIR OFFER
+                    </Text>
+                    <Text style={[styles.offerNum, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(proposedFareKobo)}
+                    </Text>
+                  </View>
+
+                  <Pressable
+                    onPress={() => setProposedFareKobo((p) => p + BID_STEP_KOBO)}
+                    accessibilityLabel="Increase offer by 200 Naira"
+                    style={[
+                      styles.dialStepBtn,
+                      {
+                        backgroundColor: theme.bg.subtleTint,
+                        borderColor: theme.border.brand
+                      }
+                    ]}
+                  >
+                    <Plus size={14} color={theme.text.brandAccent} />
+                    <Text style={[styles.dialStepLabel, { color: theme.text.brandAccent }]}>
+                      ₦200
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : null}
+
+              {/* Unmistakable 2-Way Segmented Payment Switcher (Cash vs Paystack) */}
+              <View
+                style={[
+                  styles.paymentSwitchTrack,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <Pressable
+                  onPress={() => setPaymentMethod("CASH")}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: paymentMethod === "CASH" }}
+                  style={[
+                    styles.paymentSegment,
+                    paymentMethod === "CASH" && {
+                      backgroundColor: theme.bg.subtleTint,
+                      borderColor: theme.border.brand,
+                      borderWidth: 1
+                    }
+                  ]}
+                >
+                  <RyvvCashIcon
+                    size={17}
+                    color={paymentMethod === "CASH" ? theme.text.brandAccent : theme.text.muted}
+                  />
+                  <View>
+                    <Text
+                      style={[
+                        styles.paySegTitle,
+                        {
+                          color:
+                            paymentMethod === "CASH" ? theme.text.primary : theme.text.secondary
+                        }
+                      ]}
+                    >
+                      Cash
+                    </Text>
+                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>₦0 fee</Text>
+                  </View>
+                </Pressable>
+
+                <Pressable
+                  onPress={() => setPaymentMethod("CARD")}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: paymentMethod === "CARD" }}
+                  style={[
+                    styles.paymentSegment,
+                    paymentMethod === "CARD" && {
+                      backgroundColor: theme.bg.subtleTint,
+                      borderColor: theme.border.brand,
+                      borderWidth: 1
+                    }
+                  ]}
+                >
+                  <RyvvCardWaveIcon
+                    size={17}
+                    color={paymentMethod === "CARD" ? theme.text.brandAccent : theme.text.muted}
+                  />
+                  <View>
+                    <Text
+                      style={[
+                        styles.paySegTitle,
+                        {
+                          color:
+                            paymentMethod === "CARD" ? theme.text.primary : theme.text.secondary
+                        }
+                      ]}
+                    >
+                      Paystack
+                    </Text>
+                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>
+                      Card · +{formatNgnFromKobo(digitalBookingFeeKobo)}
+                    </Text>
+                  </View>
                 </Pressable>
               </View>
 
-              {paymentMethod === "CARD" && selectedTier ? (
-                <Text style={[styles.feeHint, { color: theme.text.muted }]}>
-                  Includes transparent {formatNgnFromKobo(digitalBookingFeeKobo)} digital booking
-                  fee (driver receives full fare share).
-                </Text>
-              ) : null}
-
-              {/* Primary CTA */}
+              {/* Primary Gradient CTA */}
               <RyvvButton
                 label={
                   selectedTier
@@ -773,7 +950,7 @@ export default function RiderMapBookingScreen() {
               <TextInput
                 value={searchQuery}
                 onChangeText={setSearchQuery}
-                placeholder="Search street, estate, or landmark..."
+                placeholder="Search Lagos street, estate, or landmark..."
                 placeholderTextColor={theme.text.muted}
                 autoFocus
                 style={[styles.searchInput, { color: theme.text.primary }]}
@@ -795,7 +972,7 @@ export default function RiderMapBookingScreen() {
                 }
                 style={[styles.stopRow, { borderBottomColor: theme.border.subtle }]}
               >
-                <MapPin size={18} color={theme.brand.primary} />
+                <MapPin size={18} color={theme.brand.velocitySky} />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.stopTitle, { color: theme.text.primary }]}>
                     {place.name}
@@ -840,115 +1017,183 @@ export default function RiderMapBookingScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  mapStage: { flex: 1, minHeight: 240 },
   backFab: {
     width: 44,
     height: 44,
-    borderRadius: 22,
+    borderRadius: 15,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: "#040814",
-    shadowOpacity: 0.16,
+    shadowOpacity: 0.2,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
-    elevation: 4
+    elevation: 5
   },
   sheet: {
-    borderTopLeftRadius: RYVV_RADII.container,
-    borderTopRightRadius: RYVV_RADII.container,
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     borderTopWidth: 1,
-    paddingTop: 10,
-    maxHeight: "60%",
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    maxHeight: "64%",
     maxWidth: 560,
     width: "100%",
-    alignSelf: "center"
+    alignSelf: "center",
+    shadowColor: "#040814",
+    shadowOpacity: 0.28,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: -8 },
+    elevation: 14
+  },
+  handleRow: {
+    alignItems: "center",
+    paddingTop: 10,
+    paddingBottom: 6
   },
   handle: {
-    width: 38,
+    width: 40,
     height: 4,
-    borderRadius: 2,
-    alignSelf: "center",
-    marginBottom: 10
+    borderRadius: 2
   },
   sheetScroll: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingBottom: 24,
-    gap: 12
+    gap: 11
   },
   noticeBox: {
-    borderRadius: RYVV_RADII.input,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderRadius: 14,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 10
   },
-  noticeText: { fontSize: 12, fontWeight: "600" },
-  tierStrip: { gap: 10, paddingVertical: 2 },
-  tierTile: {
-    width: 108,
-    borderRadius: RYVV_RADII.card,
-    borderWidth: 1.5,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    alignItems: "center",
-    gap: 3
+  noticeText: { flex: 1, fontSize: 12, fontWeight: "600", lineHeight: 17 },
+  tierGrid: {
+    flexDirection: "row",
+    gap: 8
   },
-  tierThumb: { width: 56, height: 38 },
-  tierLabel: { fontSize: 13, fontWeight: "800" },
-  tierFare: { fontSize: 13, fontWeight: "700" },
+  tierCard: {
+    flex: 1,
+    minWidth: 0,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    paddingBottom: 10,
+    paddingHorizontal: 6,
+    alignItems: "center",
+    overflow: "hidden",
+    gap: 2
+  },
+  tierTopBar: {
+    width: "60%",
+    height: 3,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+    marginBottom: 6
+  },
+  tierThumb: { width: 60, height: 38 },
+  tierLabel: { fontSize: 12.5, fontWeight: "800" },
+  tierFare: { fontSize: 13, fontWeight: "800" },
   whereInput: {
     minHeight: 56,
-    borderRadius: RYVV_RADII.card,
+    borderRadius: 18,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     flexDirection: "row",
     alignItems: "center",
-    gap: 12
+    gap: 11
   },
-  whereLabel: { fontSize: 11, fontWeight: "600" },
-  whereValue: { fontSize: 15, fontWeight: "800", marginTop: 1 },
-  distPill: { fontSize: 12, fontWeight: "700" },
-  controlsRow: { flexDirection: "row", gap: 10, alignItems: "center" },
-  offerStepper: {
-    flex: 1,
-    minHeight: 52,
-    borderRadius: RYVV_RADII.card,
+  whereLabel: { fontSize: 10, fontWeight: "800", letterSpacing: 0.8 },
+  whereValue: { fontSize: 14.5, fontWeight: "800", marginTop: 1 },
+  distBadge: {
+    borderRadius: 10,
     borderWidth: 1,
     paddingHorizontal: 8,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between"
+    paddingVertical: 5
   },
-  stepCircle: {
-    width: 36,
-    height: 36,
+  distPill: { fontSize: 11.5, fontWeight: "700" },
+  offerDial: {
+    minHeight: 58,
     borderRadius: 18,
-    alignItems: "center",
-    justifyContent: "center"
-  },
-  offerMid: { alignItems: "center" },
-  offerCaption: { fontSize: 11, fontWeight: "600" },
-  offerNum: { fontSize: 16, fontWeight: "800" },
-  payChip: {
-    minHeight: 52,
-    borderRadius: RYVV_RADII.card,
     borderWidth: 1,
-    paddingHorizontal: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
     flexDirection: "row",
     alignItems: "center",
-    gap: 7
+    justifyContent: "space-between",
+    gap: 8
   },
-  payChipText: { fontSize: 14, fontWeight: "700" },
-  feeHint: { fontSize: 11, fontWeight: "500", textAlign: "center" },
+  dialStepBtn: {
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 13,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4
+  },
+  dialStepLabel: { fontSize: 12.5, fontWeight: "800" },
+  offerCenter: { alignItems: "center", flex: 1 },
+  offerCaption: { fontSize: 9.5, fontWeight: "800", letterSpacing: 1 },
+  offerNum: { fontSize: 19, fontWeight: "900", letterSpacing: -0.4 },
+  paymentSwitchTrack: {
+    flexDirection: "row",
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 4,
+    gap: 6
+  },
+  paymentSegment: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8
+  },
+  paySegTitle: { fontSize: 13, fontWeight: "800", lineHeight: 16 },
+  paySegSub: { fontSize: 10.5, fontWeight: "600", marginTop: 1 },
   activeBody: { gap: 12 },
-  activeTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
-  activeHeading: { fontSize: 19, fontWeight: "800" },
-  activeRoute: { fontSize: 13, marginTop: 2 },
-  activeFare: { fontSize: 20, fontWeight: "900" },
+  activeTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: 12
+  },
+  livePillRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 3
+  },
+  radarDot: { width: 7, height: 7, borderRadius: 3.5 },
+  liveEyebrow: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1 },
+  activeHeading: { fontSize: 19, fontWeight: "800", letterSpacing: -0.4 },
+  activeRoute: { fontSize: 12.5, marginTop: 2 },
+  fareBadge: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    alignItems: "flex-end"
+  },
+  fareBadgeLabel: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.8 },
+  activeFare: { fontSize: 18, fontWeight: "900", marginTop: 1 },
   pinRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: RYVV_RADII.card,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 13,
     gap: 12
@@ -961,7 +1206,7 @@ const styles = StyleSheet.create({
   offerCard: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: RYVV_RADII.card,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
     gap: 10
@@ -971,7 +1216,49 @@ const styles = StyleSheet.create({
   offerAction: { alignItems: "flex-end", gap: 6 },
   offerFare: { fontSize: 16, fontWeight: "800" },
   miniAccept: { minHeight: 36, paddingHorizontal: 14, paddingVertical: 6 },
-  tripButtons: { flexDirection: "row", gap: 10 },
+  safetyDock: {
+    flexDirection: "row",
+    gap: 10
+  },
+  shareTile: {
+    flex: 1,
+    minHeight: 62,
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  safetyTileTitle: { fontSize: 13.5, fontWeight: "800" },
+  safetyTileSub: { fontSize: 11.5, marginTop: 1.5 },
+  sosTile: {
+    minWidth: 122,
+    minHeight: 62,
+    borderRadius: 18,
+    borderWidth: 1.5,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9
+  },
+  sosBeaconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: "#DC2626",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  sosTitle: { fontSize: 14, fontWeight: "900", letterSpacing: 0.6 },
+  sosSub: { fontSize: 11, fontWeight: "600", marginTop: 1 },
+  cancelRow: {
+    alignItems: "center",
+    paddingVertical: 6
+  },
+  cancelText: { fontSize: 13, fontWeight: "700" },
   modalSafe: { flex: 1 },
   modalTop: {
     flexDirection: "row",

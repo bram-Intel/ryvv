@@ -4,22 +4,29 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import {
   ArrowLeft,
+  ChevronRight,
   FileText,
   Globe,
   LogOut,
-  Moon,
   Phone,
   Radio,
   Route,
   Smartphone,
   Trash2
 } from "lucide-react-native";
-import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
+  RyvvIconBadge,
+  RyvvThemeIcon,
   useRyvvAuth,
   useRyvvTheme,
   type ThemePreference
 } from "@ryvv/mobile-core";
+
+const APPEARANCE_OPTIONS: { id: ThemePreference; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Daylight" },
+  { id: "dark", label: "Midnight" }
+];
 
 export default function RiderAppSettingsScreen() {
   const { theme, preference, setPreference } = useRyvvTheme();
@@ -28,19 +35,6 @@ export default function RiderAppSettingsScreen() {
 
   const [shareLiveLoc, setShareLiveLoc] = useState(true);
   const [inAppCalls, setInAppCalls] = useState(true);
-
-  const cycleAppearance = () => {
-    const order: ThemePreference[] = ["system", "light", "dark"];
-    const next = order[(order.indexOf(preference) + 1) % order.length] ?? "system";
-    setPreference(next);
-  };
-
-  const appearanceLabel =
-    preference === "system"
-      ? "System default"
-      : preference === "light"
-        ? "Velocity Daylight (Light)"
-        : "Midnight Runway (Dark)";
 
   const handleSignOut = async () => {
     await signOut();
@@ -70,106 +64,217 @@ export default function RiderAppSettingsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         <View style={styles.nav}>
-          <Pressable onPress={() => router.back()} style={styles.backBtn} accessibilityLabel="Back">
-            <ArrowLeft size={22} color={theme.text.primary} />
-          </Pressable>
-        </View>
-
-        <Text style={[styles.title, { color: theme.text.primary }]}>App settings</Text>
-
-        {/* Primary Preferences */}
-        <View style={[styles.groupCard, { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }]}>
-          <Pressable onPress={cycleAppearance} style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
-            <Moon size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Appearance</Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>{appearanceLabel}</Text>
-            </View>
-          </Pressable>
-
-          <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
-            <Route size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Distance units</Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>Kilometres</Text>
-            </View>
-          </View>
-
-          <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
-            <Globe size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Language</Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>English (Nigeria)</Text>
-            </View>
-          </View>
-
-          <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
-            <Radio size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
-                Show location to your driver
-              </Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>
-                {shareLiveLoc ? "On during pickup" : "Off"}
-              </Text>
-            </View>
-            <Switch
-              value={shareLiveLoc}
-              onValueChange={setShareLiveLoc}
-              trackColor={{ false: theme.border.strong, true: theme.brand.primary }}
-            />
-          </View>
-
-          <View style={[styles.row, { borderBottomWidth: 0 }]}>
-            <Phone size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>In-app calls</Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>
-                {inAppCalls ? "Enabled" : "Disabled"}
-              </Text>
-            </View>
-            <Switch
-              value={inAppCalls}
-              onValueChange={setInAppCalls}
-              trackColor={{ false: theme.border.strong, true: theme.brand.primary }}
-            />
-          </View>
-        </View>
-
-        {/* Legal & Version */}
-        <View style={[styles.groupCard, { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }]}>
-          <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
-            <FileText size={20} color={theme.text.secondary} />
-            <Text style={[styles.rowTitle, { color: theme.text.primary, flex: 1 }]}>
-              Legal documents
-            </Text>
-          </View>
-
-          <View style={[styles.row, { borderBottomWidth: 0 }]}>
-            <Smartphone size={20} color={theme.text.secondary} />
-            <View style={{ flex: 1 }}>
-              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>App version</Text>
-              <Text style={[styles.rowSub, { color: theme.text.muted }]}>1.0.0</Text>
-            </View>
-          </View>
-        </View>
-
-        {/* Session & Account Deletion */}
-        <View style={[styles.groupCard, { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }]}>
           <Pressable
-            onPress={() => void handleSignOut()}
-            style={[styles.row, { borderBottomColor: theme.border.subtle }]}
+            onPress={() => router.back()}
+            style={[
+              styles.backBtn,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+            accessibilityLabel="Back"
           >
-            <LogOut size={20} color={theme.text.secondary} />
-            <Text style={[styles.rowTitle, { color: theme.text.primary, flex: 1 }]}>Sign out</Text>
+            <ArrowLeft size={19} color={theme.text.primary} />
           </Pressable>
+        </View>
 
-          <Pressable onPress={handleDelete} style={[styles.row, { borderBottomWidth: 0 }]}>
-            <Trash2 size={20} color={theme.semantic.dangerText} />
-            <Text style={[styles.rowTitle, { color: theme.semantic.dangerText, flex: 1 }]}>
-              Delete account
-            </Text>
-          </Pressable>
+        <View style={styles.headerBlock}>
+          <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>PREFERENCES</Text>
+          <Text style={[styles.title, { color: theme.text.primary }]}>App settings</Text>
+        </View>
+
+        {/* Appearance Card with Interactive 3-Segment Picker */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionEyebrow, { color: theme.text.muted }]}>EXPERIENCE</Text>
+          <View
+            style={[
+              styles.groupCard,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={[styles.appearanceBlock, { borderBottomColor: theme.border.subtle }]}>
+              <View style={styles.rowHeader}>
+                <RyvvIconBadge tone="brand">
+                  <RyvvThemeIcon size={19} color={theme.text.brandAccent} />
+                </RyvvIconBadge>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Appearance</Text>
+                  <Text style={[styles.rowSub, { color: theme.text.muted }]}>
+                    Matches your phone by default
+                  </Text>
+                </View>
+              </View>
+
+              <View
+                style={[
+                  styles.segmentedTrack,
+                  { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                ]}
+              >
+                {APPEARANCE_OPTIONS.map((opt) => {
+                  const active = preference === opt.id;
+                  return (
+                    <Pressable
+                      key={opt.id}
+                      onPress={() => setPreference(opt.id)}
+                      style={[
+                        styles.segmentBtn,
+                        active && {
+                          backgroundColor: theme.bg.subtleTint,
+                          borderColor: theme.border.brand,
+                          borderWidth: 1
+                        }
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.segmentLabel,
+                          { color: active ? theme.text.brandAccent : theme.text.secondary }
+                        ]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
+              <RyvvIconBadge tone="neutral">
+                <Route size={18} color={theme.text.secondary} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Distance units</Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>Kilometres (km)</Text>
+              </View>
+            </View>
+
+            <View style={[styles.row, { borderBottomWidth: 0 }]}>
+              <RyvvIconBadge tone="neutral">
+                <Globe size={18} color={theme.text.secondary} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Region &amp; Language</Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>English · Lagos, Nigeria</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Trip Privacy Controls */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionEyebrow, { color: theme.text.muted }]}>TRIP PRIVACY</Text>
+          <View
+            style={[
+              styles.groupCard,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
+              <RyvvIconBadge tone="brand">
+                <Radio size={18} color={theme.text.brandAccent} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Live pickup location
+                </Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>
+                  {shareLiveLoc ? "Shared with assigned driver at pickup" : "Hidden"}
+                </Text>
+              </View>
+              <Switch
+                value={shareLiveLoc}
+                onValueChange={setShareLiveLoc}
+                trackColor={{ false: theme.border.strong, true: theme.brand.primary }}
+              />
+            </View>
+
+            <View style={[styles.row, { borderBottomWidth: 0 }]}>
+              <RyvvIconBadge tone="brand">
+                <Phone size={18} color={theme.text.brandAccent} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>In-app voice calls</Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>
+                  {inAppCalls ? "Call drivers without sharing personal number" : "Disabled"}
+                </Text>
+              </View>
+              <Switch
+                value={inAppCalls}
+                onValueChange={setInAppCalls}
+                trackColor={{ false: theme.border.strong, true: theme.brand.primary }}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* About & Legal */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionEyebrow, { color: theme.text.muted }]}>ABOUT RYVV</Text>
+          <View
+            style={[
+              styles.groupCard,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
+              <RyvvIconBadge tone="neutral">
+                <FileText size={18} color={theme.text.secondary} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Legal &amp; privacy</Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>
+                  RYVV Technologies Limited
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.text.muted} />
+            </View>
+
+            <View style={[styles.row, { borderBottomWidth: 0 }]}>
+              <RyvvIconBadge tone="neutral">
+                <Smartphone size={18} color={theme.text.secondary} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>App version</Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>RYVV v1.0.0 · Lagos Build</Text>
+              </View>
+            </View>
+          </View>
+        </View>
+
+        {/* Session & Danger Zone */}
+        <View style={styles.sectionBlock}>
+          <Text style={[styles.sectionEyebrow, { color: theme.text.muted }]}>ACCOUNT</Text>
+          <View
+            style={[
+              styles.groupCard,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <Pressable
+              onPress={() => void handleSignOut()}
+              style={[styles.row, { borderBottomColor: theme.border.subtle }]}
+            >
+              <RyvvIconBadge tone="neutral">
+                <LogOut size={18} color={theme.text.secondary} />
+              </RyvvIconBadge>
+              <Text style={[styles.rowTitle, { color: theme.text.primary, flex: 1 }]}>Sign out</Text>
+              <ChevronRight size={17} color={theme.text.muted} />
+            </Pressable>
+
+            <Pressable onPress={handleDelete} style={[styles.row, { borderBottomWidth: 0 }]}>
+              <RyvvIconBadge tone="danger">
+                <Trash2 size={18} color={theme.semantic.dangerText} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.semantic.dangerText }]}>
+                  Delete account
+                </Text>
+                <Text style={[styles.rowSub, { color: theme.text.muted }]}>
+                  Permanently deactivate profile &amp; sessions
+                </Text>
+              </View>
+            </Pressable>
+          </View>
         </View>
       </ScrollView>
     </SafeAreaView>
@@ -180,27 +285,69 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
     paddingHorizontal: 18,
-    paddingBottom: 32,
-    gap: 14,
+    paddingTop: 10,
+    paddingBottom: 34,
+    gap: 18,
     maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
   nav: { height: 46, justifyContent: "center" },
-  backBtn: { width: 44, height: 44, justifyContent: "center" },
-  title: { fontSize: 28, fontWeight: "800", letterSpacing: -0.6, marginBottom: 4 },
-  groupCard: {
-    borderRadius: RYVV_RADII.card,
+  backBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 16
+    alignItems: "center",
+    justifyContent: "center"
   },
+  headerBlock: { gap: 4 },
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.3 },
+  title: { fontSize: 29, fontWeight: "800", letterSpacing: -0.7 },
+  sectionBlock: { gap: 8 },
+  sectionEyebrow: {
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    paddingHorizontal: 4
+  },
+  groupCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 14
+  },
+  appearanceBlock: {
+    paddingVertical: 14,
+    gap: 12,
+    borderBottomWidth: 1
+  },
+  rowHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 13
+  },
+  segmentedTrack: {
+    flexDirection: "row",
+    padding: 4,
+    borderRadius: 14,
+    borderWidth: 1,
+    gap: 4
+  },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 36,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  segmentLabel: { fontSize: 12.5, fontWeight: "700" },
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 14,
-    paddingVertical: 15,
+    gap: 13,
+    paddingVertical: 13,
     borderBottomWidth: 1
   },
   rowTitle: { fontSize: 15, fontWeight: "700" },
-  rowSub: { fontSize: 13, marginTop: 2 }
+  rowSub: { fontSize: 12, marginTop: 1.5 }
 });

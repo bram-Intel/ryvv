@@ -1,6 +1,34 @@
 import { Redirect, Tabs } from "expo-router";
-import { Home, ReceiptText, UserCircle2 } from "lucide-react-native";
-import { useRyvvAuth, useRyvvTheme } from "@ryvv/mobile-core";
+import { StyleSheet, View } from "react-native";
+import {
+  RyvvAccountIcon,
+  RyvvActivityIcon,
+  RyvvHomeIcon,
+  useRyvvAuth,
+  useRyvvTheme
+} from "@ryvv/mobile-core";
+
+function TabGlyph({
+  focused,
+  accent,
+  children
+}: {
+  focused: boolean;
+  accent: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <View style={styles.tabWrap}>
+      <View
+        style={[
+          styles.activeDot,
+          { backgroundColor: focused ? accent : "transparent" }
+        ]}
+      />
+      {children}
+    </View>
+  );
+}
 
 export default function RiderTabsLayout() {
   const { session, bootstrapping } = useRyvvAuth();
@@ -14,14 +42,15 @@ export default function RiderTabsLayout() {
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: theme.brand.primary,
+        tabBarActiveTintColor: theme.brand.velocitySky,
         tabBarInactiveTintColor: theme.text.muted,
         tabBarStyle: {
           backgroundColor: theme.bg.surfaceElevated,
           borderTopColor: theme.border.subtle,
-          minHeight: 74,
-          height: 74,
-          paddingTop: 6,
+          borderTopWidth: 1,
+          minHeight: 76,
+          height: 76,
+          paddingTop: 4,
           paddingBottom: 14
         },
         tabBarItemStyle: {
@@ -40,23 +69,59 @@ export default function RiderTabsLayout() {
         name="index"
         options={{
           title: "Home",
-          tabBarIcon: ({ color }) => <Home size={21} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabGlyph focused={focused} accent={theme.brand.velocitySky}>
+              <RyvvHomeIcon
+                size={22}
+                color={typeof color === "string" ? color : theme.text.muted}
+                filled={focused}
+              />
+            </TabGlyph>
+          )
         }}
       />
       <Tabs.Screen
         name="activity"
         options={{
           title: "Activity",
-          tabBarIcon: ({ color }) => <ReceiptText size={21} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabGlyph focused={focused} accent={theme.brand.velocitySky}>
+              <RyvvActivityIcon
+                size={22}
+                color={typeof color === "string" ? color : theme.text.muted}
+                filled={focused}
+              />
+            </TabGlyph>
+          )
         }}
       />
       <Tabs.Screen
         name="account"
         options={{
           title: "Account",
-          tabBarIcon: ({ color }) => <UserCircle2 size={21} color={color} />
+          tabBarIcon: ({ color, focused }) => (
+            <TabGlyph focused={focused} accent={theme.brand.velocitySky}>
+              <RyvvAccountIcon
+                size={22}
+                color={typeof color === "string" ? color : theme.text.muted}
+                filled={focused}
+              />
+            </TabGlyph>
+          )
         }}
       />
     </Tabs>
   );
 }
+
+const styles = StyleSheet.create({
+  tabWrap: {
+    alignItems: "center",
+    gap: 3
+  },
+  activeDot: {
+    width: 18,
+    height: 3,
+    borderRadius: 2
+  }
+});

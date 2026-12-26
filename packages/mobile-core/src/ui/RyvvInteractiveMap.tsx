@@ -21,17 +21,19 @@ export interface RyvvInteractiveMapProps {
   onPressRecenter?: () => void;
   topLeftSlot?: React.ReactNode;
   height?: number | "full";
+  /** Bottom inset reserved for floating booking sheets so route & recenter FAB stay unobstructed */
+  bottomOverlayInset?: number;
 }
 
-/** Midnight Runway — low-glare obsidian-navy Google Maps style for night rides & Driver cockpit */
+/** Midnight Runway — sculpted deep-night radar style with crisp coastline & road contrast */
 const MIDNIGHT_MAP_STYLE = [
-  { elementType: "geometry", stylers: [{ color: "#151c2c" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#8da2c0" }] },
-  { elementType: "labels.text.stroke", stylers: [{ color: "#0b1120" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#253147" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#2f4162" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0a1326" }] },
-  { featureType: "poi", elementType: "geometry", stylers: [{ color: "#1c263b" }] },
+  { elementType: "geometry", stylers: [{ color: "#151f33" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#8fa7c7" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#091122" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#263654" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#324973" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0b1933" }] },
+  { featureType: "poi", elementType: "geometry", stylers: [{ color: "#1b2842" }] },
   { featureType: "poi.business", stylers: [{ visibility: "simplified" }] }
 ];
 
@@ -48,7 +50,8 @@ export function RyvvInteractiveMap({
   onPressPickupCallout,
   onPressRecenter,
   topLeftSlot,
-  height = "full"
+  height = "full",
+  bottomOverlayInset = 0
 }: RyvvInteractiveMapProps) {
   const { theme, isDark } = useRyvvTheme();
   const mapRef = useRef<MapView | null>(null);
@@ -70,14 +73,27 @@ export function RyvvInteractiveMap({
           ...(driverCoords ? [{ latitude: driverCoords.lat, longitude: driverCoords.lng }] : [])
         ],
         {
-          edgePadding: { top: 96, right: 48, bottom: 72, left: 48 },
+          edgePadding: {
+            top: 108,
+            right: 52,
+            bottom: Math.max(76, bottomOverlayInset + 40),
+            left: 52
+          },
           animated: true
         }
       );
     } else {
       mapRef.current.animateToRegion(region, 450);
     }
-  }, [pickup.lat, pickup.lng, dropoff?.lat, dropoff?.lng, driverCoords?.lat, driverCoords?.lng]);
+  }, [
+    pickup.lat,
+    pickup.lng,
+    dropoff?.lat,
+    dropoff?.lng,
+    driverCoords?.lat,
+    driverCoords?.lng,
+    bottomOverlayInset
+  ]);
 
   const handleRecenter = () => {
     mapRef.current?.animateToRegion(
@@ -125,16 +141,26 @@ export function RyvvInteractiveMap({
           </Marker>
         ) : null}
 
-        {/* Route Corridor Line */}
+        {/* Double-Layered Electric Velocity Route Corridor */}
         {dropoff ? (
-          <Polyline
-            coordinates={[
-              { latitude: pickup.lat, longitude: pickup.lng },
-              { latitude: dropoff.lat, longitude: dropoff.lng }
-            ]}
-            strokeColor={theme.brand.primary}
-            strokeWidth={4}
-          />
+          <>
+            <Polyline
+              coordinates={[
+                { latitude: pickup.lat, longitude: pickup.lng },
+                { latitude: dropoff.lat, longitude: dropoff.lng }
+              ]}
+              strokeColor="rgba(24, 160, 251, 0.28)"
+              strokeWidth={10}
+            />
+            <Polyline
+              coordinates={[
+                { latitude: pickup.lat, longitude: pickup.lng },
+                { latitude: dropoff.lat, longitude: dropoff.lng }
+              ]}
+              strokeColor={theme.brand.velocitySky}
+              strokeWidth={4}
+            />
+          </>
         ) : null}
       </MapView>
 
@@ -165,7 +191,7 @@ export function RyvvInteractiveMap({
         </View>
       ) : null}
 
-      {/* Bottom Right Floating Recenter FAB */}
+      {/* Bottom Right Floating Recenter FAB — sits cleanly above any floating booking sheet */}
       <Pressable
         onPress={handleRecenter}
         accessibilityRole="button"
@@ -173,12 +199,13 @@ export function RyvvInteractiveMap({
         style={[
           styles.recenterFab,
           {
-            backgroundColor: isDark ? "rgba(16, 27, 51, 0.95)" : "#FFFFFF",
-            borderColor: theme.border.subtle
+            bottom: Math.max(20, bottomOverlayInset + 16),
+            backgroundColor: isDark ? "rgba(16, 27, 51, 0.94)" : "#FFFFFF",
+            borderColor: theme.border.brand
           }
         ]}
       >
-        <Navigation size={18} color={theme.brand.primary} />
+        <Navigation size={18} color={theme.brand.velocitySky} />
       </Pressable>
     </View>
   );
