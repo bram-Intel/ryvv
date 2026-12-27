@@ -78,6 +78,81 @@ export interface SweepResult {
   expiringSoonCount: number;
 }
 
+export interface OpsOverviewResponse {
+  kpis: {
+    totalTrips: number;
+    activeTripsCount: number;
+    completedTripsCount: number;
+    cancelledTripsCount: number;
+    completionRatePct: number;
+    totalGmvKobo: number;
+    onlineDriversCount: number;
+    openSosCount: number;
+  };
+  recentTrips: Array<{
+    id: string;
+    status: string;
+    pricingMode: string;
+    paymentMethod: string;
+    pickupAddress: string;
+    dropoffAddress: string;
+    fareKobo: number;
+    platformCommissionKobo: number;
+    cancellationReason: string | null;
+    riderName: string;
+    driverName: string | null;
+    plateNumber: string | null;
+    isActive: boolean;
+    createdAt: string;
+  }>;
+  incidents: Array<{
+    id: string;
+    tripId: string | null;
+    severity: string;
+    category: string;
+    description: string;
+    lat: number | null;
+    lng: number | null;
+    status: string;
+    reporterName: string;
+    createdAt: string;
+  }>;
+}
+
+export interface AdminDriverDocumentsResponse {
+  driver: {
+    driverId: string;
+    userId: string;
+    zoneId: string;
+    status: DriverStatus;
+    fullName: string | null;
+    phoneE164: string | null;
+    email: string | null;
+  };
+  zoneName: string;
+  requiredKycDocs: string[];
+  vehicles: Array<{
+    id: string;
+    make: string;
+    model: string;
+    year: number;
+    color: string;
+    plateNumber: string;
+    engineCc: number | null;
+  }>;
+  documents: Array<{
+    id: string;
+    docType: string;
+    docNumber: string | null;
+    status: string;
+    storageKey: string;
+    viewUrl: string;
+    provider: "cloudflare-r2" | "local-dev-mock";
+    expiresAt: string | null;
+    createdAt: string;
+  }>;
+}
+
 async function parseJson<T>(res: Response): Promise<T> {
   const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } } & T;
   if (!res.ok) {
@@ -244,6 +319,51 @@ export async function runExpiredDocSweep(token: string): Promise<SweepResult> {
     headers: { Authorization: `Bearer ${token}` }
   });
   return parseJson<SweepResult>(res);
+}
+
+export async function fetchOpsOverview(token: string): Promise<OpsOverviewResponse> {
+  const res = await fetch("/api/v1/admin/ops/overview", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<OpsOverviewResponse>(res);
+}
+
+export async function resolveIncident(
+  token: string,
+  incidentId: string,
+  resolutionNote: string
+) {
+  const res = await fetch(`/api/v1/admin/incidents/${incidentId}/resolve`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ resolutionNote })
+  });
+  return parseJson<{ incident: { id: string; status: string } }>(res);
+}
+
+export async function forceCancelTrip(token: string, tripId: string, reason: string) {
+  const res = await fetch(`/api/v1/admin/trips/${tripId}/force-cancel`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ reason })
+  });
+  return parseJson<{ trip: { id: string; status: string } }>(res);
+}
+
+export async function fetchDriverDocuments(
+  token: string,
+  driverId: string
+): Promise<AdminDriverDocumentsResponse> {
+  const res = await fetch(`/api/v1/admin/drivers/${driverId}/documents`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<AdminDriverDocumentsResponse>(res);
 }
 
 export async function downloadDriverRegistryCsv(token: string, zoneId?: string): Promise<void> {

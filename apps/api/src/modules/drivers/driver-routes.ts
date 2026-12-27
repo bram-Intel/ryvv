@@ -955,4 +955,75 @@ export function registerDriverRoutes(app: FastifyInstance, deps: DriverRoutesDep
       return reply.code(200).send({ count: records.length, drivers: records });
     }
   );
+
+  /** GET /v1/admin/drivers/:driverId/documents — Secure short-lived R2 previews for KYC review */
+  app.get(
+    "/v1/admin/drivers/:driverId/documents",
+    { preHandler: [guards.requireRoles("ADMIN", "OPS")] },
+    async (request, reply) => {
+      const params = z.object({ driverId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid driverId." }
+        });
+      }
+
+      const [driver] = await db
+        .select({
+          driverId: driverProfiles.id,
+          userId: driverProfiles.userId,
+          zoneId: driverProfiles.zoneId,
+          status: driverProfiles.status,
+          fullName: users.fullName,
+          phoneE164: users.phoneE164,
+          email: users.email
+        })
+        .from(driverProfiles)
+        .innerJoin(users, eq(driverProfiles.userId, users.id))
+        .where(eq(driverProfiles.id, params.data.driverId))
+        .limit(1);
+
+      if (!driver) {
+        return reply.code(404).send({
+          error: { code: "DRIVER_NOT_FOUND", message: "Driver profile not found." }
+        });
+      }
+
+      const [[zone], vehicleRows, docRows] = await Promise.all([
+        db
+          .select({ name: serviceZones.name, requiredKycDocs: serviceZones.requiredKycDocs })
+          .from(serviceZones)
+          .where(eq(serviceZones.id, driver.zoneId))
+          .limit(1),
+        db.select().from(vehicles).where(eq(vehicles.driverId, driver.driverId)),
+        db
+          .select()
+          .from(driverDocuments)
+          .where(eq(driverDocuments.driverId, driver.driverId))
+      ]);
+
+      const documents = docRows.map((doc) => {
+        const signed = storageService.createKycPresignedRead(doc.storageKey, 300);
+        return {
+          id: doc.id,
+          docType: doc.docType,
+          docNumber: doc.docNumber,
+          status: doc.status,
+          storageKey: doc.storageKey,
+          viewUrl: signed.viewUrl,
+          provider: signed.provider,
+          expiresAt: doc.expiresAt?.toISOString() ?? null,
+          createdAt: doc.createdAt.toISOString()
+        };
+      });
+
+      return reply.code(200).send({
+        driver,
+        zoneName: zone?.name ?? "Lagos Metropolitan",
+        requiredKycDocs: zone?.requiredKycDocs ?? [],
+        vehicles: vehicleRows,
+        documents
+      });
+    }
+  );
 }

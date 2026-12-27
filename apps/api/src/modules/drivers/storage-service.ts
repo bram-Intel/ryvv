@@ -126,4 +126,78 @@ export class R2StorageService {
       provider: "cloudflare-r2"
     };
   }
+
+  /**
+   * Generates a short-lived AWS SigV4 Presigned GET URL for Admin KYC document inspection.
+   * Keeps the R2 bucket 100% private while letting Ops inspect driver uploads securely.
+   */
+  createKycPresignedRead(
+    storageKey: string,
+    expiresInSeconds = 300
+  ): { viewUrl: string; expiresInSeconds: number; provider: "cloudflare-r2" | "local-dev-mock" } {
+    const hasR2 =
+      Boolean(this.env.R2_ACCOUNT_ID) &&
+      Boolean(this.env.R2_ACCESS_KEY_ID) &&
+      Boolean(this.env.R2_SECRET_ACCESS_KEY);
+
+    if (!hasR2) {
+      return {
+        viewUrl: `https://r2-dev.ryvv.local/${this.env.R2_BUCKET_NAME}/${storageKey}?mock-read=1`,
+        expiresInSeconds,
+        provider: "local-dev-mock"
+      };
+    }
+
+    const host = `${this.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+    const canonicalUri = `/${this.env.R2_BUCKET_NAME}/${storageKey
+      .split("/")
+      .map(encodeRfc3986)
+      .join("/")}`;
+
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+    const dateStamp = amzDate.slice(0, 8);
+    const region = "auto";
+    const service = "s3";
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+
+    const queryParams: [string, string][] = [
+      ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+      ["X-Amz-Credential", `${this.env.R2_ACCESS_KEY_ID}/${credentialScope}`],
+      ["X-Amz-Date", amzDate],
+      ["X-Amz-Expires", String(expiresInSeconds)],
+      ["X-Amz-SignedHeaders", "host"]
+    ];
+    queryParams.sort(([a], [b]) => a.localeCompare(b));
+
+    const canonicalQuery = queryParams
+      .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+      .join("&");
+
+    const canonicalHeaders = `host:${host}\n`;
+    const canonicalRequest = [
+      "GET",
+      canonicalUri,
+      canonicalQuery,
+      canonicalHeaders,
+      "host",
+      "UNSIGNED-PAYLOAD"
+    ].join("\n");
+
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest)
+    ].join("\n");
+
+    const kDate = hmacSha256(`AWS4${this.env.R2_SECRET_ACCESS_KEY}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, service);
+    const kSigning = hmacSha256(kService, "aws4_request");
+    const signature = hmacSha256(kSigning, stringToSign).toString("hex");
+
+    const viewUrl = `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+    return { viewUrl, expiresInSeconds, provider: "cloudflare-r2" };
+  }
 }

@@ -381,4 +381,70 @@ export function registerTripRoutes(
       }
     }
   );
+
+  /** GET /v1/admin/ops/overview — Admin Command live KPIs, recent/active trips & SOS incidents */
+  app.get(
+    "/v1/admin/ops/overview",
+    { preHandler: [guards.requireRoles("ADMIN", "OPS", "FINANCE")] },
+    async (_request, reply) => {
+      const overview = await tripService.getAdminOpsOverview();
+      return reply.code(200).send(overview);
+    }
+  );
+
+  /** PATCH /v1/admin/incidents/:incidentId/resolve — Mark an SOS incident resolved with audit log */
+  app.patch(
+    "/v1/admin/incidents/:incidentId/resolve",
+    { preHandler: [guards.requireRoles("ADMIN", "OPS")] },
+    async (request, reply) => {
+      const params = z.object({ incidentId: z.string().uuid() }).safeParse(request.params);
+      const body = z
+        .object({ resolutionNote: z.string().min(3).max(400) })
+        .safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Provide a resolution note (min 3 chars)." }
+        });
+      }
+      try {
+        const result = await tripService.resolveIncident(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.incidentId,
+          body.data.resolutionNote
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** POST /v1/admin/trips/:tripId/force-cancel — Admin Ops intervention on stuck/disputed trip */
+  app.post(
+    "/v1/admin/trips/:tripId/force-cancel",
+    { preHandler: [guards.requireRoles("ADMIN", "OPS")] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      const body = z
+        .object({ reason: z.string().min(3).max(240) })
+        .safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Provide an audit reason (min 3 chars)." }
+        });
+      }
+      try {
+        const result = await tripService.cancelTrip(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.tripId,
+          `[Admin Ops] ${body.data.reason}`
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
 }

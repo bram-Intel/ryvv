@@ -1613,4 +1613,203 @@ export class TripService {
 
     return { incident: incident! };
   }
+
+  /** Admin Command Live Operations Overview: KPIs, Live/Recent Trips & SOS Incidents */
+  async getAdminOpsOverview() {
+    const activeStatuses = Array.from(ACTIVE_TRIP_STATES);
+
+    const [tripStatsRows, onlineDriversRows, recentTripRows, incidentRows] = await Promise.all([
+      this.db
+        .select({
+          status: trips.status,
+          count: sql<number>`count(*)::int`,
+          gmvKobo: sql<number>`COALESCE(SUM(COALESCE(${trips.agreedFareKobo}, ${trips.proposedFareKobo})), 0)::bigint`
+        })
+        .from(trips)
+        .groupBy(trips.status),
+      this.db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(driverProfiles)
+        .where(and(eq(driverProfiles.isOnline, true), eq(driverProfiles.status, "APPROVED"))),
+      this.db
+        .select({
+          id: trips.id,
+          status: trips.status,
+          pricingMode: trips.pricingMode,
+          paymentMethod: trips.paymentMethod,
+          pickupAddress: trips.pickupAddress,
+          dropoffAddress: trips.dropoffAddress,
+          proposedFareKobo: trips.proposedFareKobo,
+          agreedFareKobo: trips.agreedFareKobo,
+          platformCommissionKobo: trips.platformCommissionKobo,
+          cancellationReason: trips.cancellationReason,
+          riderId: trips.riderId,
+          driverId: trips.driverId,
+          createdAt: trips.createdAt,
+          riderName: users.fullName,
+          riderPhone: users.phoneE164
+        })
+        .from(trips)
+        .leftJoin(users, eq(trips.riderId, users.id))
+        .orderBy(desc(trips.createdAt))
+        .limit(30),
+      this.db
+        .select({
+          id: incidents.id,
+          tripId: incidents.tripId,
+          severity: incidents.severity,
+          category: incidents.category,
+          description: incidents.description,
+          lat: incidents.lat,
+          lng: incidents.lng,
+          status: incidents.status,
+          createdAt: incidents.createdAt,
+          reporterName: users.fullName,
+          reporterPhone: users.phoneE164
+        })
+        .from(incidents)
+        .leftJoin(users, eq(incidents.reporterUserId, users.id))
+        .orderBy(desc(incidents.createdAt))
+        .limit(25)
+    ]);
+
+    // Enrich driver names/plates for recent trips
+    const driverIds = Array.from(
+      new Set(recentTripRows.map((t) => t.driverId).filter((id): id is string => Boolean(id)))
+    );
+    const [drvInfoRows, vehRows] =
+      driverIds.length > 0
+        ? await Promise.all([
+            this.db
+              .select({
+                driverId: driverProfiles.id,
+                fullName: users.fullName
+              })
+              .from(driverProfiles)
+              .innerJoin(users, eq(driverProfiles.userId, users.id))
+              .where(inArray(driverProfiles.id, driverIds)),
+            this.db
+              .select({
+                driverId: vehicles.driverId,
+                plateNumber: vehicles.plateNumber
+              })
+              .from(vehicles)
+              .where(and(inArray(vehicles.driverId, driverIds), eq(vehicles.isPrimary, true)))
+          ])
+        : [[], []];
+
+    const drvNameMap = new Map(drvInfoRows.map((d) => [d.driverId, d.fullName ?? "RYVV Driver"]));
+    const drvPlateMap = new Map(vehRows.map((v) => [v.driverId, v.plateNumber]));
+
+    let totalTrips = 0;
+    let activeTripsCount = 0;
+    let completedTripsCount = 0;
+    let cancelledTripsCount = 0;
+    let totalGmvKobo = 0;
+
+    for (const row of tripStatsRows) {
+      const cnt = Number(row.count);
+      totalTrips += cnt;
+      if (activeStatuses.includes(row.status)) {
+        activeTripsCount += cnt;
+      }
+      if (row.status === "COMPLETED") {
+        completedTripsCount += cnt;
+        totalGmvKobo += Number(row.gmvKobo);
+      }
+      if (
+        row.status === "CANCELLED_BY_RIDER" ||
+        row.status === "CANCELLED_BY_DRIVER" ||
+        row.status === "NO_DRIVER_FOUND" ||
+        row.status === "EXPIRED"
+      ) {
+        cancelledTripsCount += cnt;
+      }
+    }
+
+    const terminalTotal = completedTripsCount + cancelledTripsCount;
+    const completionRatePct =
+      terminalTotal > 0 ? Math.round((completedTripsCount / terminalTotal) * 100) : 100;
+    const openSosCount = incidentRows.filter((i) => i.status === "OPEN").length;
+
+    return {
+      kpis: {
+        totalTrips,
+        activeTripsCount,
+        completedTripsCount,
+        cancelledTripsCount,
+        completionRatePct,
+        totalGmvKobo,
+        onlineDriversCount: Number(onlineDriversRows[0]?.count ?? 0),
+        openSosCount
+      },
+      recentTrips: recentTripRows.map((t) => ({
+        id: t.id,
+        status: t.status,
+        pricingMode: t.pricingMode,
+        paymentMethod: t.paymentMethod,
+        pickupAddress: t.pickupAddress,
+        dropoffAddress: t.dropoffAddress,
+        fareKobo: t.agreedFareKobo ?? t.proposedFareKobo,
+        platformCommissionKobo: t.platformCommissionKobo ?? 0,
+        cancellationReason: t.cancellationReason,
+        riderName: t.riderName ?? t.riderPhone ?? "Rider",
+        driverName: t.driverId ? (drvNameMap.get(t.driverId) ?? "Driver") : null,
+        plateNumber: t.driverId ? (drvPlateMap.get(t.driverId) ?? null) : null,
+        isActive: activeStatuses.includes(t.status),
+        createdAt: t.createdAt.toISOString()
+      })),
+      incidents: incidentRows.map((inc) => ({
+        id: inc.id,
+        tripId: inc.tripId,
+        severity: inc.severity,
+        category: inc.category,
+        description: inc.description,
+        lat: inc.lat,
+        lng: inc.lng,
+        status: inc.status,
+        reporterName: inc.reporterName ?? inc.reporterPhone ?? "User",
+        createdAt: inc.createdAt.toISOString()
+      }))
+    };
+  }
+
+  /** Admin Ops: Resolve an OPEN SOS / safety incident with immutable audit trail */
+  async resolveIncident(
+    actorUserId: string,
+    actorRole: UserRole,
+    incidentId: string,
+    resolutionNote: string
+  ) {
+    const [existing] = await this.db
+      .select()
+      .from(incidents)
+      .where(eq(incidents.id, incidentId))
+      .limit(1);
+
+    if (!existing) {
+      throw new TripDomainError(404, "INCIDENT_NOT_FOUND", "Safety incident not found.");
+    }
+
+    const [updated] = await this.db
+      .update(incidents)
+      .set({
+        status: "RESOLVED",
+        resolvedAt: new Date()
+      })
+      .where(eq(incidents.id, incidentId))
+      .returning();
+
+    await recordAuditLog(this.db, {
+      actorUserId,
+      actorRole,
+      action: "INCIDENT_RESOLVED",
+      resourceType: "incident",
+      resourceId: incidentId,
+      beforeState: { status: existing.status },
+      afterState: { status: "RESOLVED", resolutionNote }
+    });
+
+    return { incident: updated! };
+  }
 }

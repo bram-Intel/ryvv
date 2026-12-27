@@ -4,11 +4,16 @@ import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  AlertTriangle,
+  Car,
   CheckCircle2,
   Download,
+  ExternalLink,
+  Eye,
   Landmark,
   LogOut,
   MapPin,
+  Radio,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -26,26 +31,32 @@ import {
 import { RYVV_BRAND } from "@ryvv/ui-tokens";
 import {
   downloadDriverRegistryCsv,
+  fetchDriverDocuments,
   fetchDrivers,
   fetchFinanceSummary,
   fetchHealth,
+  fetchOpsOverview,
   fetchZones,
+  forceCancelTrip,
+  resolveIncident,
   runExpiredDocSweep,
   toggleZonePricingMode,
   updateCategoryCommission,
   updateDriverLoyaltyCommission,
   updateDriverStatus,
   updateZoneBookingFee,
+  type AdminDriverDocumentsResponse,
   type AdminDriverRow,
   type AdminSession,
   type AdminVehicleCategory,
   type AdminZone,
   type FinanceSummary,
+  type OpsOverviewResponse,
   type SystemHealth
 } from "@/lib/admin-api";
 import { ThemeToggle } from "./ThemeToggle";
 
-type NavTab = "overview" | "zones" | "drivers";
+type NavTab = "overview" | "live" | "zones" | "drivers";
 
 interface PendingConfirmation {
   title: string;
@@ -61,12 +72,25 @@ interface PendingConfirmation {
 
 const STATUS_BADGE_STYLES: Record<DriverStatus, string> = {
   APPROVED: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30",
-  UNDER_REVIEW: "bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/30",
+  UNDER_REVIEW: "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30",
   PENDING_KYC: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30",
   DOCS_EXPIRED: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30",
   SUSPENDED: "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30",
   REJECTED: "bg-slate-500/15 text-slate-600 dark:text-slate-300 border-slate-500/30"
 };
+
+function tripStatusBadgeClass(status: string): string {
+  if (status === "COMPLETED") {
+    return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30";
+  }
+  if (status === "IN_PROGRESS" || status === "ACCEPTED" || status === "DRIVER_ARRIVED") {
+    return "bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30";
+  }
+  if (status === "BIDDING_OPEN" || status === "REQUESTED" || status === "DISPATCHING") {
+    return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30";
+  }
+  return "bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30";
+}
 
 export function OpsDashboard({
   session,
@@ -78,15 +102,20 @@ export function OpsDashboard({
   const [tab, setTab] = useState<NavTab>("overview");
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [finance, setFinance] = useState<FinanceSummary | null>(null);
+  const [ops, setOps] = useState<OpsOverviewResponse | null>(null);
   const [zones, setZones] = useState<AdminZone[]>([]);
   const [drivers, setDrivers] = useState<AdminDriverRow[]>([]);
   const [driverFilter, setDriverFilter] = useState<string>("ALL");
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+
+  // Governance Confirmation Modal
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
   const [confirmReason, setConfirmReason] = useState("");
   const [confirmBusy, setConfirmBusy] = useState(false);
+
+  // Commission Editor Modal
   const [editingCat, setEditingCat] = useState<{
     zoneId: string;
     category: AdminVehicleCategory;
@@ -96,22 +125,28 @@ export function OpsDashboard({
     promoEndsDate: string;
   } | null>(null);
 
+  // R2 KYC Document Image Viewer Modal
+  const [kycModalLoading, setKycModalLoading] = useState(false);
+  const [kycViewer, setKycViewer] = useState<AdminDriverDocumentsResponse | null>(null);
+
   const showToast = useCallback((kind: "ok" | "err", text: string) => {
     setToast({ kind, text });
-    setTimeout(() => setToast(null), 4000);
+    setTimeout(() => setToast(null), 4200);
   }, []);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [h, f, z, d] = await Promise.all([
+      const [h, f, o, z, d] = await Promise.all([
         fetchHealth().catch(() => null),
         fetchFinanceSummary(session.accessToken),
+        fetchOpsOverview(session.accessToken).catch(() => null),
         fetchZones(),
         fetchDrivers(session.accessToken, { status: driverFilter })
       ]);
       setHealth(h);
       setFinance(f);
+      setOps(o);
       setZones(z.zones);
       setDrivers(d.drivers);
     } catch (err) {
@@ -147,6 +182,7 @@ export function OpsDashboard({
     }
   };
 
+  // ---- Zone & Pricing Governance Mutations ----
   const handlePricingToggle = (zone: AdminZone, nextMode: PricingMode) => {
     if (zone.pricingMode === nextMode) return;
     const labelFor = (m: PricingMode) =>
@@ -157,11 +193,7 @@ export function OpsDashboard({
       description:
         "Changing a city's pricing model immediately affects how riders request rides and how drivers receive offers.",
       changes: [
-        {
-          label: "Pricing Mode",
-          before: labelFor(zone.pricingMode),
-          after: labelFor(nextMode)
-        }
+        { label: "Pricing Mode", before: labelFor(zone.pricingMode), after: labelFor(nextMode) }
       ],
       impactNotice:
         "Applies live to all new ride requests immediately. Active and completed trips are unaffected. Logged permanently to audit_logs.",
@@ -185,13 +217,56 @@ export function OpsDashboard({
     });
   };
 
+  const handleBookingFeeChange = (zone: AdminZone, nextFeeKobo: number) => {
+    const currentFee = zone.digitalBookingFeeKobo ?? 0;
+    if (currentFee === nextFeeKobo) return;
+
+    requestConfirmation({
+      title: `Update ${zone.name} digital booking fee?`,
+      description:
+        "Adjusts the transparent rider digital-payment fee added to Paystack rides (Cash rides always stay ₦0).",
+      changes: [
+        {
+          label: "Digital Booking Fee",
+          before: formatNgnFromKobo(currentFee),
+          after: formatNgnFromKobo(nextFeeKobo)
+        }
+      ],
+      impactNotice:
+        "Never deducted from driver net earnings. Logged permanently to audit_logs.",
+      confirmLabel: `Apply ${formatNgnFromKobo(nextFeeKobo)} Fee`,
+      tone: "primary",
+      reasonPlaceholder: "Optional reason (e.g., Paystack margin protection)",
+      onConfirm: async (reason) => {
+        setBusyKey(`fee:${zone.id}`);
+        try {
+          await updateZoneBookingFee(
+            session.accessToken,
+            zone.id,
+            nextFeeKobo,
+            reason || undefined
+          );
+          setZones((prev) =>
+            prev.map((z) =>
+              z.id === zone.id ? { ...z, digitalBookingFeeKobo: nextFeeKobo } : z
+            )
+          );
+          showToast("ok", `${zone.name} digital booking fee set to ${formatNgnFromKobo(nextFeeKobo)}.`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
+  };
+
   const openCommissionEditor = (zoneId: string, cat: AdminVehicleCategory) => {
     setEditingCat({
       zoneId,
       category: cat,
       standardPct: (cat.commissionBps / 100).toString(),
-      promoPct:
-        cat.promoCommissionBps != null ? (cat.promoCommissionBps / 100).toString() : "",
+      promoPct: cat.promoCommissionBps != null ? (cat.promoCommissionBps / 100).toString() : "",
       promoLabel: cat.promoLabel ?? "",
       promoEndsDate: cat.promoEndsAt ? cat.promoEndsAt.slice(0, 10) : ""
     });
@@ -217,73 +292,54 @@ export function OpsDashboard({
     }
 
     const stdBps = Math.round(stdNum * 100);
-    const nextPromoLabel =
-      promoBps !== null ? editingCat.promoLabel.trim() || "Promotional Rate" : null;
-    const promoEndsAtIso =
-      promoBps !== null && editingCat.promoEndsDate.trim()
-        ? `${editingCat.promoEndsDate.trim()}T23:59:59.000Z`
+    const nextPromoLabel = promoBps != null ? editingCat.promoLabel.trim() || "Launch Promo" : null;
+    const nextPromoEndsIso =
+      promoBps != null && editingCat.promoEndsDate.trim()
+        ? new Date(`${editingCat.promoEndsDate.trim()}T23:59:59Z`).toISOString()
         : null;
-    const snapshot = editingCat;
 
+    const target = editingCat;
     requestConfirmation({
-      title: `Approve ${snapshot.category.name} commission change?`,
+      title: `Update ${target.category.name} commission rates?`,
       description:
-        "Review the before-and-after commission schedule carefully. Confirm only when authorized for live dispatch.",
+        "New rates apply strictly to future trips accepted after confirmation. Completed trips retain their immutable rate snapshots.",
       changes: [
         {
-          label: "Standard Rate",
-          before: formatCommissionPercent(snapshot.category.commissionBps),
+          label: "Standard Commission",
+          before: formatCommissionPercent(target.category.commissionBps),
           after: formatCommissionPercent(stdBps)
         },
         {
           label: "Promotional Rate",
           before:
-            snapshot.category.promoCommissionBps != null
-              ? `${formatCommissionPercent(snapshot.category.promoCommissionBps)} (${snapshot.category.promoLabel ?? "Promo"})`
+            target.category.promoCommissionBps != null
+              ? `${formatCommissionPercent(target.category.promoCommissionBps)} (${target.category.promoLabel ?? "Promo"})`
               : "None",
           after:
-            promoBps !== null
-              ? `${formatCommissionPercent(promoBps)} (${nextPromoLabel}${snapshot.promoEndsDate ? ` · ends ${snapshot.promoEndsDate}` : ""})`
+            promoBps != null
+              ? `${formatCommissionPercent(promoBps)} (${nextPromoLabel})`
               : "None"
         }
       ],
       impactNotice:
-        "Applies to new rides only — completed and in-progress trips retain their locked commission snapshot. Logged permanently to audit_logs.",
-      confirmLabel: "Confirm & Publish Commission Rate",
+        "Zero retroactive impact on completed rides. Recorded permanently in audit_logs.",
+      confirmLabel: "Publish Commission Update",
       tone: "primary",
-      reasonPlaceholder: "Audit note (e.g., Founder approved 5% 30-day Lagos launch promo)",
+      requireReason: true,
+      reasonPlaceholder: "Required approval reference (e.g., Founder approved 5% launch promo)",
       onConfirm: async (reason) => {
-        setBusyKey(`comm:${snapshot.category.id}`);
+        setBusyKey(`cat:${target.category.id}`);
         try {
-          const res = await updateCategoryCommission(
-            session.accessToken,
-            snapshot.zoneId,
-            snapshot.category.id,
-            {
-              commissionBps: stdBps,
-              promoCommissionBps: promoBps,
-              promoLabel: nextPromoLabel,
-              promoEndsAtIso,
-              reason: reason || undefined
-            }
-          );
-          setZones((prev) =>
-            prev.map((z) =>
-              z.id === snapshot.zoneId
-                ? {
-                    ...z,
-                    categories: z.categories.map((c) =>
-                      c.id === snapshot.category.id ? { ...c, ...res.category } : c
-                    )
-                  }
-                : z
-            )
-          );
+          await updateCategoryCommission(session.accessToken, target.zoneId, target.category.id, {
+            commissionBps: stdBps,
+            promoCommissionBps: promoBps,
+            promoLabel: nextPromoLabel,
+            promoEndsAtIso: nextPromoEndsIso,
+            reason
+          });
           setEditingCat(null);
-          showToast(
-            "ok",
-            `${snapshot.category.name} commission updated & audit-logged. Applies to new rides only.`
-          );
+          await loadAll();
+          showToast("ok", `${target.category.name} commission updated and audit logged.`);
         } catch (err) {
           showToast("err", (err as Error).message);
         } finally {
@@ -293,87 +349,75 @@ export function OpsDashboard({
     });
   };
 
-  const handleToggleLoyaltyRate = (drv: AdminDriverRow) => {
-    const isClearing = drv.loyaltyCommissionBps != null;
-    const nextBps = isClearing ? null : 750;
-    const driverName = drv.fullName ?? drv.email ?? "this driver";
-
+  // ---- Driver KYC & Loyalty Governance Mutations ----
+  const handleDriverAction = (driver: AdminDriverRow, nextStatus: DriverStatus) => {
+    const isDestructive = nextStatus === "SUSPENDED" || nextStatus === "REJECTED";
     requestConfirmation({
-      title: isClearing
-        ? `Remove loyalty rate for ${driverName}?`
-        : `Grant 7.5% loyalty rate to ${driverName}?`,
-      description: isClearing
-        ? "This driver will return to the standard or active promotional category commission on future rides."
-        : "Top-performing driver loyalty reduces this driver's commission to 7.5% on all new rides (whenever lower than the category rate).",
+      title: `${nextStatus === "APPROVED" ? "Approve" : "Suspend"} ${driver.fullName ?? "Driver"}?`,
+      description:
+        nextStatus === "APPROVED"
+          ? "Approving unlocks live Lagos dispatch and background GPS matching for this driver."
+          : "Suspending immediately blocks dispatch and removes the driver from live Redis GEO matching.",
+      changes: [{ label: "Driver Status", before: driver.status, after: nextStatus }],
+      impactNotice: "Action is written to immutable audit_logs with actor identity and timestamp.",
+      confirmLabel: nextStatus === "APPROVED" ? "Approve Driver" : "Suspend Driver",
+      tone: isDestructive ? "danger" : "primary",
+      requireReason: isDestructive,
+      reasonPlaceholder: isDestructive
+        ? "Required reason (e.g., Expired LASDRI or safety report)"
+        : "Optional verification note (e.g., All 7 Lagos docs inspected)",
+      onConfirm: async (reason) => {
+        setBusyKey(`drv:${driver.driverId}`);
+        try {
+          await updateDriverStatus(session.accessToken, driver.driverId, nextStatus, reason || undefined);
+          setKycViewer(null);
+          await loadAll();
+          showToast("ok", `${driver.fullName ?? "Driver"} updated to ${nextStatus}.`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
+  };
+
+  const handleToggleLoyalty = (driver: AdminDriverRow) => {
+    const currentlyActive = driver.loyaltyCommissionBps != null;
+    const nextBps = currentlyActive ? null : 750; // 7.5% High-Performing Driver Loyalty
+    requestConfirmation({
+      title: currentlyActive
+        ? `Remove Loyalty 7.5% rate for ${driver.fullName ?? "Driver"}?`
+        : `Grant 7.5% Loyalty Tier to ${driver.fullName ?? "Driver"}?`,
+      description:
+        "High-performing Lagos drivers retain a 7.5% loyalty commission override instead of the 10% standard rate.",
       changes: [
         {
-          label: "Driver Loyalty Rate",
-          before:
-            drv.loyaltyCommissionBps != null
-              ? formatCommissionPercent(drv.loyaltyCommissionBps)
-              : "None (Category rate)",
-          after: nextBps !== null ? "7.5% (Top-Rated Loyalty)" : "None (Category rate)"
+          label: "Driver Loyalty Override",
+          before: currentlyActive
+            ? formatCommissionPercent(driver.loyaltyCommissionBps!)
+            : "Standard Category Rate",
+          after: nextBps != null ? "7.5% (Top Driver Loyalty)" : "Standard Category Rate"
         }
       ],
-      impactNotice:
-        "Applies to future trips only. Previously completed trips are unaffected. Logged to audit_logs.",
-      confirmLabel: isClearing ? "Remove Loyalty Rate" : "Confirm 7.5% Loyalty Rate",
+      impactNotice: "Applies to future completed trips only. Logged in audit_logs.",
+      confirmLabel: currentlyActive ? "Remove Loyalty Rate" : "Activate 7.5% Loyalty",
       tone: "primary",
-      reasonPlaceholder: "Optional reason (e.g., 4.9+ rating & 100+ completed trips)",
+      reasonPlaceholder: "Optional note (e.g., 4.9★ rating & 50+ Lagos trips)",
       onConfirm: async (reason) => {
-        setBusyKey(`loy:${drv.driverId}`);
+        setBusyKey(`loy:${driver.driverId}`);
         try {
-          await updateDriverLoyaltyCommission(session.accessToken, drv.driverId, {
+          await updateDriverLoyaltyCommission(session.accessToken, driver.driverId, {
             loyaltyCommissionBps: nextBps,
-            loyaltyLabel: nextBps !== null ? "Top-Rated Driver Loyalty (7.5%)" : null,
+            loyaltyLabel: nextBps != null ? "Top Driver Loyalty (7.5%)" : null,
             reason: reason || undefined
           });
-          showToast(
-            "ok",
-            nextBps !== null
-              ? `Loyalty rate (7.5%) enabled for ${driverName} (audit logged).`
-              : `Loyalty override cleared for ${driverName} (audit logged).`
-          );
           await loadAll();
-        } catch (err) {
-          showToast("err", (err as Error).message);
-        } finally {
-          setBusyKey(null);
-        }
-      }
-    });
-  };
-
-  const handleBookingFeeUpdate = (zone: AdminZone, feeKobo: number) => {
-    const currentFee = zone.digitalBookingFeeKobo ?? 15_000;
-    if (currentFee === feeKobo) return;
-
-    requestConfirmation({
-      title: `Change ${zone.name} digital booking fee?`,
-      description:
-        "This transparent fee is charged to riders on Paystack digital rides to cover payment processing and is never deducted from driver earnings.",
-      changes: [
-        {
-          label: "Digital Booking Fee",
-          before: currentFee === 0 ? "₦0 (Waived)" : formatNgnFromKobo(currentFee),
-          after: feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)
-        }
-      ],
-      impactNotice:
-        "Applies immediately to new Paystack digital ride bookings. Cash rides remain ₦0 fee. Logged to audit_logs.",
-      confirmLabel: `Confirm ${feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)} Fee`,
-      tone: "primary",
-      reasonPlaceholder: "Optional reason (e.g., Margin calibration for Paystack checkout)",
-      onConfirm: async (reason) => {
-        setBusyKey(`fee:${zone.id}`);
-        try {
-          await updateZoneBookingFee(session.accessToken, zone.id, feeKobo, reason || undefined);
-          setZones((prev) =>
-            prev.map((z) => (z.id === zone.id ? { ...z, digitalBookingFeeKobo: feeKobo } : z))
-          );
           showToast(
             "ok",
-            `${zone.name} digital booking fee updated to ${formatNgnFromKobo(feeKobo)} (audit logged).`
+            nextBps != null
+              ? `${driver.fullName ?? "Driver"} granted 7.5% loyalty tier.`
+              : `Loyalty override cleared for ${driver.fullName ?? "Driver"}.`
           );
         } catch (err) {
           showToast("err", (err as Error).message);
@@ -384,76 +428,36 @@ export function OpsDashboard({
     });
   };
 
-  const handleDriverDecision = (drv: AdminDriverRow, nextStatus: DriverStatus) => {
-    const isSuspend = nextStatus === "SUSPENDED";
-    const driverName = drv.fullName ?? drv.email ?? "this driver";
-
-    requestConfirmation({
-      title: isSuspend ? `Suspend ${driverName}?` : `Approve ${driverName} for dispatch?`,
-      description: isSuspend
-        ? "Suspending this driver immediately removes them from live Redis dispatch and blocks them from going online."
-        : "Approving this driver verifies all mandatory Lagos KYC documents are approved and allows them to accept live rides.",
-      changes: [
-        {
-          label: "Driver Status",
-          before: drv.status,
-          after: nextStatus
-        }
-      ],
-      impactNotice: isSuspend
-        ? "Takes effect immediately and logs a permanent suspension audit record."
-        : "Driver will be eligible to go online once approved. Logged permanently to audit_logs.",
-      confirmLabel: isSuspend ? "Confirm Driver Suspension" : "Confirm Driver Approval",
-      tone: isSuspend ? "danger" : "primary",
-      requireReason: isSuspend,
-      reasonPlaceholder: isSuspend
-        ? "Required suspension reason (e.g., Expired LASDRI or safety review)"
-        : "Optional approval note",
-      onConfirm: async (reason) => {
-        setBusyKey(`drv:${drv.driverId}`);
-        try {
-          await updateDriverStatus(
-            session.accessToken,
-            drv.driverId,
-            nextStatus,
-            reason || (isSuspend ? "Suspended by Operations" : undefined)
-          );
-          showToast("ok", `Driver status updated to ${nextStatus} (audit logged).`);
-          await loadAll();
-        } catch (err) {
-          showToast("err", (err as Error).message);
-        } finally {
-          setBusyKey(null);
-        }
-      }
-    });
+  const handleOpenKycViewer = async (driverId: string) => {
+    setKycModalLoading(true);
+    try {
+      const res = await fetchDriverDocuments(session.accessToken, driverId);
+      setKycViewer(res);
+    } catch (err) {
+      showToast("err", (err as Error).message);
+    } finally {
+      setKycModalLoading(false);
+    }
   };
 
   const handleSweepExpired = () => {
     requestConfirmation({
-      title: "Run expired KYC document compliance sweep?",
+      title: "Run Lagos KYC Expiry Compliance Sweep?",
       description:
-        "This scans all approved drivers for expired permits (LASDRI, Driver's License, Hackney Permit, Roadworthiness, Insurance) and automatically moves non-compliant drivers to DOCS_EXPIRED and offline.",
-      changes: [
-        {
-          label: "Compliance Action",
-          before: "Scheduled check",
-          after: "Immediate sweep & auto-suspension of expired permits"
-        }
-      ],
-      impactNotice:
-        "Drivers with expired documents are immediately removed from active dispatch until renewed documents are approved.",
-      confirmLabel: "Run Compliance Sweep Now",
+        "Scans all active drivers for expired LASDRI, LASRRA, Insurance, Hackney Permit, or Driver's License records and suspends non-compliant accounts.",
+      changes: [{ label: "Compliance Action", before: "Idle", after: "Suspend Expired Drivers" }],
+      impactNotice: "Suspended drivers are evicted from live Redis dispatch immediately.",
+      confirmLabel: "Run Expiry Sweep",
       tone: "danger",
       onConfirm: async () => {
         setBusyKey("sweep");
         try {
           const res = await runExpiredDocSweep(session.accessToken);
+          await loadAll();
           showToast(
             "ok",
-            `Sweep complete: ${res.expiredDocumentsCount} expired docs, ${res.suspendedDriverIds.length} drivers auto-suspended, ${res.expiringSoonCount} expiring within 14d.`
+            `Sweep complete: ${res.expiredDocumentsCount} expired docs, ${res.suspendedDriverIds.length} drivers suspended.`
           );
-          await loadAll();
         } catch (err) {
           showToast("err", (err as Error).message);
         } finally {
@@ -463,57 +467,102 @@ export function OpsDashboard({
     });
   };
 
-  const handleExportCsv = async (zoneId?: string) => {
-    setBusyKey("export");
-    try {
-      await downloadDriverRegistryCsv(session.accessToken, zoneId);
-      showToast("ok", "Regulatory driver registry CSV downloaded (audit logged).");
-    } catch (err) {
-      showToast("err", (err as Error).message);
-    } finally {
-      setBusyKey(null);
-    }
+  // ---- Live SOS & Stuck-Trip Governance Mutations ----
+  const handleResolveSos = (inc: OpsOverviewResponse["incidents"][number]) => {
+    requestConfirmation({
+      title: `Resolve Emergency SOS #${inc.id.slice(0, 8).toUpperCase()}?`,
+      description: `Reported by ${inc.reporterName}: "${inc.description}"`,
+      changes: [{ label: "Incident Status", before: inc.status, after: "RESOLVED" }],
+      impactNotice: "Permanently logs resolution timestamp and operator note in audit_logs.",
+      confirmLabel: "Mark Incident Resolved",
+      tone: "primary",
+      requireReason: true,
+      reasonPlaceholder: "Required resolution summary (e.g., Called rider & driver, confirmed safe)",
+      onConfirm: async (reason) => {
+        setBusyKey(`sos:${inc.id}`);
+        try {
+          await resolveIncident(session.accessToken, inc.id, reason);
+          await loadAll();
+          showToast("ok", `Incident #${inc.id.slice(0, 8)} marked RESOLVED.`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
   };
 
-  const zoneNameById = new Map(zones.map((z) => [z.id, z.name]));
+  const handleForceCancelTrip = (trip: OpsOverviewResponse["recentTrips"][number]) => {
+    requestConfirmation({
+      title: `Force-cancel active trip #${trip.id.slice(0, 8).toUpperCase()}?`,
+      description: `${trip.riderName} · ${trip.pickupAddress} → ${trip.dropoffAddress}`,
+      changes: [{ label: "Trip Status", before: trip.status, after: "CANCELLED (Admin Ops)" }],
+      impactNotice:
+        "Releases assigned driver immediately and refunds any held escrow balance. Audit logged.",
+      confirmLabel: "Force Cancel Trip",
+      tone: "danger",
+      requireReason: true,
+      reasonPlaceholder: "Required ops reason (e.g., Driver phone lost network during pickup)",
+      onConfirm: async (reason) => {
+        setBusyKey(`trip:${trip.id}`);
+        try {
+          await forceCancelTrip(session.accessToken, trip.id, reason);
+          await loadAll();
+          showToast("ok", `Trip #${trip.id.slice(0, 8)} force-cancelled by Ops.`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
+  };
+
+  const openSosCount = ops?.kpis.openSosCount ?? 0;
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink-primary lg:flex-row">
-      {/* Left Sidebar (Desktop) */}
-      <aside className="flex flex-col justify-between border-b border-line-subtle bg-surface lg:sticky lg:top-0 lg:h-screen lg:w-64 lg:shrink-0 lg:border-b-0 lg:border-r">
-        <div>
-          <div className="flex h-16 items-center justify-between px-5 lg:border-b lg:border-line-subtle">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-input bg-white p-1 shadow-sm ring-1 ring-black/5">
-                <Image
-                  src="/ryvv-logo.png"
-                  alt="RYVV"
-                  width={32}
-                  height={32}
-                  className="h-full w-full object-contain"
-                />
-              </span>
-              <div className="leading-none">
-                <p className="font-display text-base font-extrabold text-ink-primary">
-                  {RYVV_BRAND.name}
-                </p>
-                <p className="mt-0.5 text-[11px] font-semibold text-ink-accent">Command Ops</p>
+    <div className="min-h-screen bg-canvas text-ink-primary">
+      {/* Frosted RYVV v3 Command Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-line-subtle bg-surface/85 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-white p-1.5 shadow-sm ring-1 ring-black/5">
+              <Image
+                src="/ryvv-logo.png"
+                alt="RYVV"
+                width={36}
+                height={36}
+                className="h-full w-full object-contain"
+              />
+            </span>
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-display text-base font-extrabold tracking-tight text-ink-primary">
+                  {RYVV_BRAND.name} Command
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                  {health?.status === "ok" ? "Lagos Core Live" : "Connecting..."}
+                </span>
               </div>
-            </div>
-            <div className="lg:hidden">
-              <ThemeToggle />
+              <p className="text-[11px] font-medium text-ink-muted">
+                {session.user.fullName ?? session.user.email ?? "Admin"} · {session.user.role}
+              </p>
             </div>
           </div>
 
+          {/* 4-Way Segmented Command Navigation */}
           <nav
-            aria-label="Operations navigation"
-            className="flex gap-1 overflow-x-auto p-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex-col"
+            aria-label="Admin sections"
+            className="flex items-center gap-1 rounded-2xl border border-line-subtle bg-canvas p-1"
           >
             {(
               [
-                { id: "overview", label: "Overview & Ledger", icon: Landmark },
+                { id: "overview", label: "Overview", icon: Activity },
+                { id: "live", label: "Live Trips & SOS", icon: Radio, badge: openSosCount },
                 { id: "zones", label: "Zones & Pricing", icon: SlidersHorizontal },
-                { id: "drivers", label: "Driver KYC & Compliance", icon: Users }
+                { id: "drivers", label: "Driver KYC", icon: Users }
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -523,813 +572,1004 @@ export function OpsDashboard({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex min-h-[44px] shrink-0 items-center gap-2.5 whitespace-nowrap rounded-input px-3.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary ${
+                  className={`flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-all ${
                     active
-                      ? "bg-tint text-ink-accent"
-                      : "text-ink-secondary hover:bg-canvas hover:text-ink-primary"
+                      ? "bg-tint text-ink-accent ring-1 ring-line-brand shadow-sm"
+                      : "text-ink-muted hover:text-ink-primary"
                   }`}
                 >
-                  <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>{item.label}</span>
+                  {"badge" in item && item.badge > 0 ? (
+                    <span className="ml-0.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                      {item.badge}
+                    </span>
+                  ) : null}
                 </button>
               );
             })}
           </nav>
-        </div>
-
-        <div className="hidden border-t border-line-subtle p-4 lg:block">
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-ink-primary">
-                {session.user.fullName ?? session.user.email ?? "Admin"}
-              </p>
-              <p className="text-[11px] font-semibold text-ink-accent">{session.user.role}</p>
-            </div>
-            <button
-              type="button"
-              onClick={onLogout}
-              aria-label="Sign out"
-              className="inline-flex h-9 w-9 items-center justify-center rounded-input border border-line-subtle text-ink-secondary hover:border-red-500/40 hover:text-red-600"
-            >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex min-h-16 items-center justify-between gap-3 border-b border-line-subtle bg-surface/80 px-4 py-2.5 backdrop-blur sm:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="font-display text-base font-extrabold leading-tight text-ink-primary sm:text-lg">
-              {tab === "overview" && "Financial Ledger & System Health"}
-              {tab === "zones" && "Service Zones & Dual Pricing Engine"}
-              {tab === "drivers" && "Driver KYC Queue & Regulatory Compliance"}
-            </h1>
-            {health && (
-              <span
-                className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold sm:inline-flex ${
-                  health.status === "ok"
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                    : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
-                }`}
-              >
-                <Activity className="h-3 w-3" aria-hidden="true" />
-                PostGIS &amp; Redis {health.status === "ok" ? "Healthy" : "Degraded"}
-              </span>
-            )}
-          </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => void loadAll()}
               disabled={loading}
-              aria-label="Refresh dashboard data"
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-input border border-line-subtle bg-canvas px-3 text-xs font-semibold text-ink-secondary transition-colors hover:border-line-strong hover:text-ink-primary"
+              title="Refresh telemetry"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-line-subtle bg-canvas text-ink-secondary transition-colors hover:border-line-brand hover:text-ink-accent"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-              <span className="hidden sm:inline">Refresh</span>
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </button>
-            <div className="hidden lg:block">
-              <ThemeToggle />
-            </div>
+            <ThemeToggle />
             <button
               type="button"
               onClick={onLogout}
-              aria-label="Sign out"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-input border border-line-subtle text-ink-secondary lg:hidden"
+              className="flex h-10 items-center gap-1.5 rounded-xl border border-line-subtle bg-canvas px-3 text-xs font-bold text-ink-secondary transition-colors hover:border-red-500/40 hover:text-red-500"
             >
-              <LogOut className="h-4 w-4" aria-hidden="true" />
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Sign out</span>
             </button>
           </div>
-        </header>
+        </div>
+      </header>
 
-        {toast && (
-          <div className="mx-4 mt-4 sm:mx-6">
-            <div
-              role="status"
-              className={`rounded-card border px-4 py-3 text-sm font-medium ${
-                toast.kind === "ok"
-                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200"
-                  : "border-red-500/30 bg-red-500/10 text-red-700 dark:text-red-300"
-              }`}
-            >
-              {toast.text}
-            </div>
+      {/* Toast Notification */}
+      {toast ? (
+        <div className="fixed bottom-5 right-5 z-50 max-w-md">
+          <div
+            className={`flex items-center gap-2.5 rounded-2xl border px-4 py-3 text-xs font-bold shadow-xl backdrop-blur-xl ${
+              toast.kind === "err"
+                ? "border-red-500/40 bg-red-950/90 text-red-100"
+                : "border-line-brand bg-surface/95 text-ink-primary"
+            }`}
+          >
+            {toast.kind === "err" ? (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-400" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+            )}
+            <span>{toast.text}</span>
           </div>
-        )}
+        </div>
+      ) : null}
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
-          {/* TAB 1: OVERVIEW & DOUBLE-ENTRY RECONCILIATION */}
-          {tab === "overview" && (
-            <div className="space-y-6">
-              {/* Zero-Sum Accounting Proof Banner */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-container border border-line-brand bg-surface p-5">
-                <div className="flex items-start gap-3.5 sm:items-center">
-                  <span
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-input ${
-                      finance?.invariantBalanced
-                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                        : "bg-red-500/15 text-red-600 dark:text-red-400"
-                    }`}
-                  >
-                    {finance?.invariantBalanced ? (
-                      <CheckCircle2 className="h-6 w-6" aria-hidden="true" />
-                    ) : (
-                      <ShieldAlert className="h-6 w-6" aria-hidden="true" />
-                    )}
-                  </span>
-                  <div>
-                    <p className="font-display text-base font-extrabold text-ink-primary">
-                      Double-Entry Ledger Conservation:{" "}
-                      <span className="text-emerald-600 dark:text-emerald-400">
-                        {finance?.invariantBalanced ? "Balanced (Σ = ₦0 Drift)" : "Check Required"}
-                      </span>
-                    </p>
-                    <p className="text-xs text-ink-muted">
-                      Tracking {finance?.totalAccounts ?? 0} integer-kobo accounts across riders,
-                      drivers, escrow, revenue, and Lagos state levies.
-                    </p>
-                  </div>
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {/* ================= TAB 1: EXECUTIVE OVERVIEW ================= */}
+        {tab === "overview" ? (
+          <div className="space-y-6">
+            {/* 6 Modular Bento KPI Capsules */}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="rounded-[22px] border border-line-brand bg-tint/60 p-5">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-accent">
+                  COMPLETED RIDE GMV
+                </p>
+                <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-ink-primary">
+                  {formatNgnFromKobo(ops?.kpis.totalGmvKobo ?? 0)}
+                </p>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  {ops?.kpis.completedTripsCount ?? 0} completed · {ops?.kpis.totalTrips ?? 0} total
+                  requests
+                </p>
+              </div>
+
+              <div className="rounded-[22px] border border-line-subtle bg-surface p-5">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-muted">
+                  PLATFORM COMMISSION REVENUE
+                </p>
+                <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-ink-primary">
+                  {formatNgnFromKobo(finance?.platformRevenueKobo ?? 0)}
+                </p>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  Lagos road levy payable: {formatNgnFromKobo(finance?.stateLevyPayableKobo ?? 0)}
+                </p>
+              </div>
+
+              <div className="rounded-[22px] border border-line-subtle bg-surface p-5">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-muted">
+                    ONLINE LAGOS DRIVERS
+                  </p>
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-emerald-500" />
                 </div>
+                <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-ink-primary">
+                  {ops?.kpis.onlineDriversCount ?? 0}
+                </p>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  {drivers.length} drivers in registry
+                </p>
+              </div>
 
+              <div className="rounded-[22px] border border-line-subtle bg-surface p-5">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-muted">
+                  ACTIVE TRIPS RIGHT NOW
+                </p>
+                <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-ink-accent">
+                  {ops?.kpis.activeTripsCount ?? 0}
+                </p>
                 <button
                   type="button"
-                  onClick={() => setTab("zones")}
-                  className="ryvv-cta-gradient inline-flex min-h-[42px] items-center rounded-full px-5 text-xs font-semibold text-white shadow-sm"
+                  onClick={() => setTab("live")}
+                  className="mt-1 text-xs font-bold text-ink-accent hover:underline"
                 >
-                  Manage Lagos &amp; Abuja Pricing
+                  Open live dispatch monitor →
                 </button>
               </div>
 
-              {/* 4 Financial KPI Cards */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                {[
-                  {
-                    label: "Platform Commission Revenue",
-                    value: formatNgnFromKobo(finance?.platformRevenueKobo ?? 0),
-                    sub: "Admin-configurable per category"
-                  },
-                  {
-                    label: "Lagos Road Levy Payable",
-                    value: formatNgnFromKobo(finance?.stateLevyPayableKobo ?? 0),
-                    sub: "₦20 flat per completed Lagos trip"
-                  },
-                  {
-                    label: "Trip Escrow Holding",
-                    value: formatNgnFromKobo(finance?.tripEscrowHeldKobo ?? 0),
-                    sub: "Reconciled double-entry pool"
-                  },
-                  {
-                    label: "Paystack Clearing Inflow",
-                    value: formatNgnFromKobo(Math.abs(finance?.paystackClearingKobo ?? 0)),
-                    sub: "Verified webhook settlements"
-                  }
-                ].map((kpi) => (
-                  <div
-                    key={kpi.label}
-                    className="rounded-card border border-line-subtle bg-surface p-5"
-                  >
-                    <p className="text-xs font-semibold text-ink-muted">{kpi.label}</p>
-                    <p className="mt-2 font-display text-2xl font-extrabold tabular-nums text-ink-primary">
-                      {kpi.value}
-                    </p>
-                    <p className="mt-1 text-[11px] text-ink-muted">{kpi.sub}</p>
-                  </div>
-                ))}
+              <div className="rounded-[22px] border border-line-subtle bg-surface p-5">
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-muted">
+                  COMPLETION RATE
+                </p>
+                <p className="mt-2 font-display text-3xl font-extrabold tabular-nums text-ink-primary">
+                  {ops?.kpis.completionRatePct ?? 100}%
+                </p>
+                <p className="mt-1 text-xs font-medium text-ink-muted">
+                  {ops?.kpis.cancelledTripsCount ?? 0} cancelled / expired trips
+                </p>
               </div>
 
-              {/* Quick Live Zone Modes Snapshot */}
-              <div className="rounded-container border border-line-subtle bg-surface p-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-base font-bold text-ink-primary">
-                    Active Operating Cities
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setTab("zones")}
-                    className="text-xs font-semibold text-ink-accent hover:underline"
-                  >
-                    Toggle pricing modes →
-                  </button>
-                </div>
+              <div
+                className={`rounded-[22px] border p-5 ${
+                  openSosCount > 0
+                    ? "border-red-500/50 bg-red-500/10"
+                    : "border-line-subtle bg-surface"
+                }`}
+              >
+                <p
+                  className={`text-[11px] font-extrabold uppercase tracking-[0.12em] ${
+                    openSosCount > 0 ? "text-red-500" : "text-ink-muted"
+                  }`}
+                >
+                  OPEN SOS INCIDENTS
+                </p>
+                <p
+                  className={`mt-2 font-display text-3xl font-extrabold tabular-nums ${
+                    openSosCount > 0 ? "text-red-500" : "text-emerald-600 dark:text-emerald-400"
+                  }`}
+                >
+                  {openSosCount}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab("live")}
+                  className="mt-1 text-xs font-bold text-ink-secondary hover:text-ink-primary"
+                >
+                  {openSosCount > 0 ? "Inspect & resolve alerts →" : "All safety queues clear"}
+                </button>
+              </div>
+            </div>
 
-                <div className="mt-4 grid gap-4 md:grid-cols-2">
-                  {zones.map((zone) => (
+            {/* Double-Entry Financial Ledger Integrity Capsule */}
+            <section className="rounded-[24px] border border-line-subtle bg-surface p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-tint text-ink-accent ring-1 ring-line-brand">
+                    <Landmark className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold text-ink-primary">
+                      Zero-Sum Double-Entry Ledger Proof
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      Every kobo credited equals a kobo debited across all{" "}
+                      {finance?.totalAccounts ?? 0} platform accounts.
+                    </p>
+                  </div>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-extrabold ${
+                    finance?.invariantBalanced
+                      ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                      : "border-red-500/40 bg-red-500/15 text-red-600 dark:text-red-400"
+                  }`}
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {finance?.invariantBalanced
+                    ? `Σ = ₦0.00 BALANCED`
+                    : `DRIFT DETECTED (${finance?.globalNetSumKobo ?? 0} kobo)`}
+                </span>
+              </div>
+
+              <div className="mt-5 grid gap-3 sm:grid-cols-3">
+                <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    Paystack Clearing
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-ink-primary">
+                    {formatNgnFromKobo(finance?.paystackClearingKobo ?? 0)}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    Escrow Held
+                  </p>
+                  <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-ink-primary">
+                    {formatNgnFromKobo(finance?.tripEscrowHeldKobo ?? 0)}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    Infrastructure Core
+                  </p>
+                  <p className="mt-1 text-sm font-bold text-ink-primary">
+                    PostGIS: {health?.checks?.postgres ?? "—"} · Redis:{" "}
+                    {health?.checks?.redis ?? "—"}
+                  </p>
+                </div>
+              </div>
+            </section>
+          </div>
+        ) : null}
+
+        {/* ================= TAB 2: LIVE TRIPS & SOS MONITOR ================= */}
+        {tab === "live" ? (
+          <div className="space-y-6">
+            {/* Emergency SOS Incidents Console */}
+            <section className="rounded-[24px] border border-line-subtle bg-surface p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-red-500/15 text-red-500 ring-1 ring-red-500/30">
+                    <ShieldAlert className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold text-ink-primary">
+                      Emergency SOS &amp; Safety Queue
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      Real-time panic alerts triggered by riders or drivers with GPS coordinates.
+                    </p>
+                  </div>
+                </div>
+                <span className="rounded-full border border-line-subtle bg-canvas px-3 py-1 text-xs font-bold text-ink-secondary">
+                  {openSosCount} Open · {(ops?.incidents.length ?? 0) - openSosCount} Resolved
+                </span>
+              </div>
+
+              {(ops?.incidents ?? []).length === 0 ? (
+                <p className="mt-5 rounded-2xl border border-line-subtle bg-canvas p-5 text-center text-xs font-medium text-ink-muted">
+                  No SOS safety incidents recorded.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {(ops?.incidents ?? []).map((inc) => (
                     <div
-                      key={zone.id}
-                      className="flex items-center justify-between rounded-card border border-line-subtle bg-canvas p-4"
+                      key={inc.id}
+                      className={`flex flex-wrap items-center justify-between gap-4 rounded-2xl border p-4 ${
+                        inc.status === "OPEN"
+                          ? "border-red-500/40 bg-red-500/5"
+                          : "border-line-subtle bg-canvas"
+                      }`}
                     >
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-input bg-tint text-ink-accent">
-                          <MapPin className="h-5 w-5" aria-hidden="true" />
-                        </span>
-                        <div>
-                          <p className="font-display text-sm font-bold text-ink-primary">
-                            {zone.name}
-                          </p>
-                          <p className="text-xs text-ink-muted">
-                            {zone.requiredKycDocs.length} KYC docs · State levy{" "}
-                            {formatNgnFromKobo(zone.stateLevyKobo)}
-                          </p>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${
+                              inc.status === "OPEN"
+                                ? "border-red-500/40 bg-red-600 text-white"
+                                : "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            }`}
+                          >
+                            {inc.status}
+                          </span>
+                          <span className="font-mono text-xs font-bold text-ink-primary">
+                            #{inc.id.slice(0, 8).toUpperCase()}
+                          </span>
+                          <span className="text-xs font-semibold text-ink-secondary">
+                            {inc.reporterName}
+                          </span>
+                          <span className="text-[11px] text-ink-muted">
+                            {new Date(inc.createdAt).toLocaleString()}
+                          </span>
                         </div>
+                        <p className="text-sm font-medium text-ink-primary">{inc.description}</p>
+                        {inc.lat != null && inc.lng != null ? (
+                          <a
+                            href={`https://www.google.com/maps?q=${inc.lat},${inc.lng}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-bold text-ink-accent hover:underline"
+                          >
+                            <MapPin className="h-3.5 w-3.5" />
+                            View GPS Pin ({inc.lat.toFixed(4)}, {inc.lng.toFixed(4)})
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : null}
                       </div>
-                      <span className="rounded-full bg-brand-primary px-3 py-1 text-xs font-bold text-white">
-                        {zone.pricingMode}
-                      </span>
+
+                      {inc.status === "OPEN" ? (
+                        <button
+                          type="button"
+                          disabled={busyKey === `sos:${inc.id}`}
+                          onClick={() => handleResolveSos(inc)}
+                          className="ryvv-cta-gradient rounded-full px-4 py-2 text-xs font-bold text-white shadow-sm"
+                        >
+                          Resolve Incident
+                        </button>
+                      ) : null}
                     </div>
                   ))}
                 </div>
-              </div>
-            </div>
-          )}
+              )}
+            </section>
 
-          {/* TAB 2: SERVICE ZONES & LIVE DUAL-MODE PRICING TOGGLE */}
-          {tab === "zones" && (
-            <div className="space-y-6">
-              {zones.map((zone) => {
-                const isBusy = busyKey === `zone:${zone.id}`;
-                return (
-                  <section
-                    key={zone.id}
-                    className="rounded-container border border-line-subtle bg-surface p-5 sm:p-6"
-                  >
-                    <div className="flex flex-col justify-between gap-4 border-b border-line-subtle pb-5 sm:flex-row sm:items-center">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h2 className="font-display text-xl font-extrabold text-ink-primary">
-                            {zone.name}
-                          </h2>
-                          <span className="rounded bg-tint px-2 py-0.5 font-mono text-[11px] font-bold text-ink-accent">
-                            {zone.stateCode}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-xs text-ink-muted">
-                          State trip levy: {formatNgnFromKobo(zone.stateLevyKobo)} · Digital
-                          Paystack fee:{" "}
-                          <strong className="text-ink-primary">
-                            {formatNgnFromKobo(zone.digitalBookingFeeKobo ?? 15_000)}
-                          </strong>{" "}
-                          · Switching mode takes effect live (zero app redeploy).
-                        </p>
-                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-semibold text-ink-muted">
-                            Digital booking fee:
-                          </span>
-                          {[0, 10_000, 15_000].map((feeKobo) => {
-                            const selected = (zone.digitalBookingFeeKobo ?? 15_000) === feeKobo;
-                            return (
-                              <button
-                                key={feeKobo}
-                                type="button"
-                                disabled={busyKey === `fee:${zone.id}`}
-                                onClick={() => handleBookingFeeUpdate(zone, feeKobo)}
-                                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold transition-colors ${
-                                  selected
-                                    ? "border-brand-primary bg-tint text-ink-accent"
-                                    : "border-line-subtle bg-canvas text-ink-secondary hover:border-brand-primary"
-                                }`}
-                              >
-                                {feeKobo === 0 ? "₦0 (Waived)" : formatNgnFromKobo(feeKobo)}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 1-Click Live Pricing Mode Toggle (BIDDING | FIXED | HYBRID) */}
-                      <div
-                        role="group"
-                        aria-label={`${zone.name} pricing mode`}
-                        className="inline-flex rounded-full border border-line-strong bg-canvas p-1"
-                      >
-                        {(["BIDDING", "FIXED", "HYBRID"] as const).map((mode) => {
-                          const active = zone.pricingMode === mode;
-                          return (
-                            <button
-                              key={mode}
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handlePricingToggle(zone, mode)}
-                              className={`min-h-[38px] rounded-full px-4 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-primary disabled:opacity-60 ${
-                                active
-                                  ? "bg-brand-primary text-white shadow-sm"
-                                  : "text-ink-secondary hover:text-ink-primary"
-                              }`}
-                            >
-                              {mode === "BIDDING"
-                                ? "inDrive Bidding"
-                                : mode === "FIXED"
-                                  ? "Fixed Fare"
-                                  : "Hybrid"}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Vehicle Categories Rate Matrix */}
-                    <div className="mt-5 overflow-x-auto">
-                      <table className="w-full min-w-[560px] text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-line-subtle text-[11px] uppercase tracking-wider text-ink-muted">
-                            <th className="pb-2.5 font-semibold">Category</th>
-                            <th className="pb-2.5 font-semibold">Base</th>
-                            <th className="pb-2.5 font-semibold">Per km</th>
-                            <th className="pb-2.5 font-semibold">Per min</th>
-                            <th className="pb-2.5 font-semibold">Min fare</th>
-                            <th className="pb-2.5 font-semibold">Commission</th>
-                            <th className="pb-2.5 font-semibold">Active Promo</th>
-                            <th className="pb-2.5 font-semibold">Bid Floor</th>
-                            <th className="pb-2.5 text-right font-semibold">Controls</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-line-subtle">
-                          {[...zone.categories]
-                            .sort((a, b) => a.baseFareKobo - b.baseFareKobo)
-                            .map((cat) => {
-                              const eff = resolveEffectiveCommissionBps({
-                                categoryStandardBps: cat.commissionBps,
-                                promoCommissionBps: cat.promoCommissionBps,
-                                promoLabel: cat.promoLabel,
-                                promoStartsAt: cat.promoStartsAt,
-                                promoEndsAt: cat.promoEndsAt
-                              });
-                              return (
-                                <tr key={cat.id} className="text-ink-primary">
-                                  <td className="py-3 font-display font-bold">{cat.name}</td>
-                                  <td className="py-3 tabular-nums">
-                                    {formatNgnFromKobo(cat.baseFareKobo)}
-                                  </td>
-                                  <td className="py-3 tabular-nums">
-                                    {formatNgnFromKobo(cat.perKmKobo)}
-                                  </td>
-                                  <td className="py-3 tabular-nums">
-                                    {formatNgnFromKobo(cat.perMinuteKobo)}
-                                  </td>
-                                  <td className="py-3 font-semibold tabular-nums">
-                                    {formatNgnFromKobo(cat.minFareKobo)}
-                                  </td>
-                                  <td className="py-3 font-semibold tabular-nums">
-                                    {formatCommissionPercent(cat.commissionBps)}
-                                  </td>
-                                  <td className="py-3">
-                                    {eff.source === "PROMO" ? (
-                                      <span className="inline-flex rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                                        {formatCommissionPercent(eff.appliedCommissionBps)} ·{" "}
-                                        {eff.label}
-                                      </span>
-                                    ) : (
-                                      <span className="text-ink-muted">None</span>
-                                    )}
-                                  </td>
-                                  <td className="py-3 tabular-nums text-ink-accent">
-                                    {(cat.minBidRatioBps / 100).toFixed(0)}% of rec.
-                                  </td>
-                                  <td className="py-3 text-right">
-                                    <button
-                                      type="button"
-                                      onClick={() => openCommissionEditor(zone.id, cat)}
-                                      className="inline-flex min-h-[32px] items-center rounded-full border border-line-brand bg-tint px-3 text-[11px] font-bold text-ink-accent transition-colors hover:bg-brand-primary hover:text-white"
-                                    >
-                                      Edit Rate
-                                    </button>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {editingCat && editingCat.zoneId === zone.id && (
-                      <div className="mt-4 rounded-card border border-line-brand bg-canvas p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <p className="font-display text-sm font-extrabold text-ink-primary">
-                              Configure Commission · {editingCat.category.name}
-                            </p>
-                            <p className="text-[11px] text-ink-muted">
-                              Audit-logged immediately. Applies to new rides only — completed trips
-                              retain their locked historical snapshot.
-                            </p>
-                          </div>
-                          <div className="flex flex-wrap gap-1.5">
-                            {[
-                              {
-                                label: "5% First 30d Launch",
-                                std: "10",
-                                promo: "5",
-                                pLabel: "First 30 Days 5% Promo"
-                              },
-                              {
-                                label: "7.5% Intro Phase",
-                                std: "10",
-                                promo: "7.5",
-                                pLabel: "Introductory 7.5% Rate"
-                              },
-                              { label: "10% Standard", std: "10", promo: "", pLabel: "" },
-                              { label: "12% Alt Std", std: "12", promo: "", pLabel: "" }
-                            ].map((preset) => (
-                              <button
-                                key={preset.label}
-                                type="button"
-                                onClick={() =>
-                                  setEditingCat((prev) =>
-                                    prev
-                                      ? {
-                                          ...prev,
-                                          standardPct: preset.std,
-                                          promoPct: preset.promo,
-                                          promoLabel: preset.pLabel
-                                        }
-                                      : prev
-                                  )
-                                }
-                                className="rounded-full border border-line-subtle bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:border-brand-primary hover:text-ink-accent"
-                              >
-                                {preset.label}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="mt-4 grid gap-3 sm:grid-cols-4">
-                          <div>
-                            <label className="block text-[11px] font-semibold text-ink-secondary">
-                              Standard Rate (%)
-                            </label>
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="50"
-                              value={editingCat.standardPct}
-                              onChange={(e) =>
-                                setEditingCat((prev) =>
-                                  prev ? { ...prev, standardPct: e.target.value } : prev
-                                )
-                              }
-                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs font-semibold text-ink-primary"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-ink-secondary">
-                              Promo Rate % (Optional)
-                            </label>
-                            <input
-                              type="number"
-                              step="0.1"
-                              min="0"
-                              max="50"
-                              placeholder="Blank = none"
-                              value={editingCat.promoPct}
-                              onChange={(e) =>
-                                setEditingCat((prev) =>
-                                  prev ? { ...prev, promoPct: e.target.value } : prev
-                                )
-                              }
-                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs font-semibold text-ink-primary"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-ink-secondary">
-                              Promo Label
-                            </label>
-                            <input
-                              type="text"
-                              placeholder="e.g., First 30 Days 5%"
-                              value={editingCat.promoLabel}
-                              onChange={(e) =>
-                                setEditingCat((prev) =>
-                                  prev ? { ...prev, promoLabel: e.target.value } : prev
-                                )
-                              }
-                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs text-ink-primary"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-ink-secondary">
-                              Promo End Date (Optional)
-                            </label>
-                            <input
-                              type="date"
-                              value={editingCat.promoEndsDate}
-                              onChange={(e) =>
-                                setEditingCat((prev) =>
-                                  prev ? { ...prev, promoEndsDate: e.target.value } : prev
-                                )
-                              }
-                              className="mt-1 h-10 w-full rounded-input border border-line-strong bg-surface px-3 text-xs text-ink-primary"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setEditingCat(null)}
-                            className="min-h-[36px] rounded-full border border-line-subtle px-4 text-xs font-semibold text-ink-secondary hover:text-ink-primary"
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            disabled={busyKey === `comm:${editingCat.category.id}`}
-                            onClick={() => handleSaveCommission()}
-                            className="ryvv-cta-gradient min-h-[36px] rounded-full px-5 text-xs font-semibold text-white shadow-sm disabled:opacity-60"
-                          >
-                            {busyKey === `comm:${editingCat.category.id}`
-                              ? "Saving..."
-                              : "Review & Confirm"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Dynamic Regulatory KYC Checklist */}
-                    <div className="mt-5 border-t border-line-subtle pt-4">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                        Mandatory State KYC Documents ({zone.requiredKycDocs.length})
-                      </p>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {zone.requiredKycDocs.map((doc) => (
-                          <span
-                            key={doc}
-                            className="rounded-full border border-line-subtle bg-canvas px-2.5 py-1 font-mono text-[11px] font-medium text-ink-secondary"
-                          >
-                            {doc}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </section>
-                );
-              })}
-            </div>
-          )}
-
-          {/* TAB 3: DRIVER KYC QUEUE & REGULATORY COMPLIANCE */}
-          {tab === "drivers" && (
-            <div className="space-y-5">
-              {/* Compliance Action Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-line-subtle bg-surface p-4">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {["ALL", "UNDER_REVIEW", "PENDING_KYC", "APPROVED", "DOCS_EXPIRED", "SUSPENDED"].map(
-                    (st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setDriverFilter(st)}
-                        className={`min-h-[36px] rounded-full px-3 text-xs font-semibold transition-colors ${
-                          driverFilter === st
-                            ? "bg-brand-primary text-white"
-                            : "bg-canvas text-ink-secondary hover:text-ink-primary"
-                        }`}
-                      >
-                        {st.replace("_", " ")}
-                      </button>
-                    )
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={busyKey === "sweep"}
-                    onClick={() => handleSweepExpired()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-4 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-500/20 dark:text-amber-300"
-                  >
-                    <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{busyKey === "sweep" ? "Sweeping..." : "Sweep Expired Docs"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busyKey === "export"}
-                    onClick={() => void handleExportCsv()}
-                    className="ryvv-cta-gradient inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-xs font-semibold text-white shadow-sm"
-                  >
-                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Export Regulatory CSV</span>
-                  </button>
+            {/* Live Fleet & Recent Trips Table */}
+            <section className="rounded-[24px] border border-line-subtle bg-surface p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <span className="flex h-10 w-10 items-center justify-center rounded-2xl bg-tint text-ink-accent ring-1 ring-line-brand">
+                    <Car className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h2 className="font-display text-lg font-extrabold text-ink-primary">
+                      Live &amp; Recent Lagos Trips
+                    </h2>
+                    <p className="text-xs text-ink-muted">
+                      Monitor live dispatch states, cancellation reasons, and intervene on stuck rides.
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              {/* Drivers Table */}
-              <div className="overflow-x-auto rounded-container border border-line-subtle bg-surface">
-                <table className="w-full min-w-[680px] text-left text-xs">
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[780px] text-left text-xs">
                   <thead>
-                    <tr className="border-b border-line-subtle bg-canvas/60 text-[11px] uppercase tracking-wider text-ink-muted">
-                      <th className="px-4 py-3 font-semibold">Driver</th>
-                      <th className="px-4 py-3 font-semibold">City</th>
-                      <th className="px-4 py-3 font-semibold">Status</th>
-                      <th className="px-4 py-3 font-semibold">Trips / Rating</th>
-                      <th className="px-4 py-3 text-right font-semibold">Operations</th>
+                    <tr className="border-b border-line-subtle text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                      <th className="pb-3 pr-3">Status</th>
+                      <th className="pb-3 pr-3">Route</th>
+                      <th className="pb-3 pr-3">Rider / Driver</th>
+                      <th className="pb-3 pr-3">Fare &amp; Mode</th>
+                      <th className="pb-3 text-right">Ops Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line-subtle">
-                    {drivers.length === 0 ? (
+                    {(ops?.recentTrips ?? []).length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="px-4 py-10 text-center text-sm text-ink-muted">
-                          No drivers match this filter.
+                        <td colSpan={5} className="py-8 text-center text-ink-muted">
+                          No trips recorded yet.
                         </td>
                       </tr>
                     ) : (
-                      drivers.map((drv) => {
-                        const rowBusy = busyKey === `drv:${drv.driverId}`;
-                        return (
-                          <tr key={drv.driverId} className="hover:bg-canvas/40">
-                            <td className="px-4 py-3.5">
-                              <p className="font-display text-sm font-bold text-ink-primary">
-                                {drv.fullName ?? "Unnamed Driver"}
+                      (ops?.recentTrips ?? []).map((trip) => (
+                        <tr key={trip.id} className="hover:bg-canvas/60">
+                          <td className="py-3.5 pr-3">
+                            <span
+                              className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${tripStatusBadgeClass(trip.status)}`}
+                            >
+                              {trip.status}
+                            </span>
+                            <p className="mt-1 font-mono text-[10px] text-ink-muted">
+                              #{trip.id.slice(0, 8)}
+                            </p>
+                          </td>
+                          <td className="max-w-[260px] py-3.5 pr-3">
+                            <p className="truncate font-bold text-ink-primary">
+                              {trip.pickupAddress}
+                            </p>
+                            <p className="truncate text-ink-muted">→ {trip.dropoffAddress}</p>
+                            {trip.cancellationReason ? (
+                              <p className="mt-0.5 text-[11px] font-semibold text-red-500">
+                                Reason: {trip.cancellationReason}
                               </p>
-                              <p className="font-mono text-[11px] text-ink-muted">
-                                {drv.phoneE164 ?? drv.email ?? drv.userId.slice(0, 8)}
-                              </p>
-                            </td>
-                            <td className="px-4 py-3.5 font-medium text-ink-secondary">
-                              {zoneNameById.get(drv.zoneId) ?? "—"}
-                            </td>
-                            <td className="px-4 py-3.5">
-                              <span
-                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${STATUS_BADGE_STYLES[drv.status]}`}
-                              >
-                                {drv.isOnline && (
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                                )}
-                                {drv.status}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3.5 tabular-nums text-ink-secondary">
-                              <div>
-                                {drv.completedTripsCount} trips · ★ {Number(drv.ratingAvg).toFixed(2)}
-                              </div>
-                              {drv.loyaltyCommissionBps != null && (
-                                <span className="mt-1 inline-flex rounded-full bg-tint px-2 py-0.5 text-[10px] font-bold text-ink-accent">
-                                  Loyalty {formatCommissionPercent(drv.loyaltyCommissionBps)}
-                                </span>
+                            ) : null}
+                          </td>
+                          <td className="py-3.5 pr-3">
+                            <p className="font-bold text-ink-primary">{trip.riderName}</p>
+                            <p className="text-ink-muted">
+                              {trip.driverName ? (
+                                <>
+                                  {trip.driverName}
+                                  {trip.plateNumber ? ` · ${trip.plateNumber}` : ""}
+                                </>
+                              ) : (
+                                "Unassigned"
                               )}
-                            </td>
-                            <td className="px-4 py-3.5 text-right">
-                              <div className="inline-flex items-center gap-2">
-                                <button
-                                  type="button"
-                                  disabled={busyKey === `loy:${drv.driverId}`}
-                                  onClick={() => handleToggleLoyaltyRate(drv)}
-                                  className="inline-flex min-h-[34px] items-center rounded-full border border-line-brand bg-tint px-3 text-[11px] font-semibold text-ink-accent hover:bg-brand-primary hover:text-white disabled:opacity-50"
-                                >
-                                  {drv.loyaltyCommissionBps != null
-                                    ? "Clear Loyalty"
-                                    : "7.5% Loyalty"}
-                                </button>
-                                {drv.status !== "APPROVED" && (
-                                  <button
-                                    type="button"
-                                    disabled={rowBusy}
-                                    onClick={() => handleDriverDecision(drv, "APPROVED")}
-                                    className="inline-flex min-h-[34px] items-center gap-1 rounded-full bg-emerald-600 px-3 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
-                                  >
-                                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                                    Approve
-                                  </button>
-                                )}
-                                {drv.status !== "SUSPENDED" && (
-                                  <button
-                                    type="button"
-                                    disabled={rowBusy}
-                                    onClick={() => handleDriverDecision(drv, "SUSPENDED")}
-                                    className="inline-flex min-h-[34px] items-center rounded-full border border-red-500/40 bg-red-500/10 px-3 text-[11px] font-semibold text-red-700 hover:bg-red-500/20 disabled:opacity-50 dark:text-red-300"
-                                  >
-                                    Suspend
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
+                            </p>
+                          </td>
+                          <td className="py-3.5 pr-3">
+                            <p className="font-mono text-sm font-extrabold tabular-nums text-ink-primary">
+                              {formatNgnFromKobo(trip.fareKobo)}
+                            </p>
+                            <p className="text-[11px] text-ink-muted">
+                              {trip.pricingMode} · {trip.paymentMethod}
+                            </p>
+                          </td>
+                          <td className="py-3.5 text-right">
+                            {trip.isActive ? (
+                              <button
+                                type="button"
+                                disabled={busyKey === `trip:${trip.id}`}
+                                onClick={() => handleForceCancelTrip(trip)}
+                                className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-[11px] font-bold text-red-600 transition-colors hover:bg-red-600 hover:text-white dark:text-red-400"
+                              >
+                                Force Cancel
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-ink-muted">
+                                {new Date(trip.createdAt).toLocaleTimeString([], {
+                                  hour: "2-digit",
+                                  minute: "2-digit"
+                                })}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
                     )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </main>
-      </div>
+            </section>
+          </div>
+        ) : null}
 
-      {/* Production-Grade Governance Confirmation Modal (Prevents Accidental 1-Click Live Changes) */}
-      {pendingConfirm && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="ryvv-confirm-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#040814]/70 p-4 backdrop-blur-sm"
-        >
-          <div className="w-full max-w-lg rounded-container border border-line-strong bg-surface p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-input ${
-                    pendingConfirm.tone === "danger"
-                      ? "bg-red-500/15 text-red-600 dark:text-red-400"
-                      : "bg-tint text-ink-accent"
-                  }`}
-                >
-                  <ShieldAlert className="h-5 w-5" aria-hidden="true" />
-                </span>
-                <h2
-                  id="ryvv-confirm-title"
-                  className="font-display text-lg font-extrabold leading-tight text-ink-primary"
-                >
-                  {pendingConfirm.title}
+        {/* ================= TAB 3: ZONES, PRICING & COMMISSION ENGINE ================= */}
+        {tab === "zones" ? (
+          <div className="space-y-6">
+            {zones.map((zone) => (
+              <section
+                key={zone.id}
+                className="rounded-[24px] border border-line-subtle bg-surface p-6 space-y-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-accent">
+                      {zone.stateCode} · {zone.currency} · {zone.requiredKycDocs.length} MANDATORY
+                      KYC DOCS
+                    </p>
+                    <h2 className="font-display text-xl font-extrabold text-ink-primary">
+                      {zone.name}
+                    </h2>
+                  </div>
+
+                  {/* Governance-Confirmed Pricing Mode Switch */}
+                  <div className="flex items-center gap-1 rounded-2xl border border-line-subtle bg-canvas p-1">
+                    {(["BIDDING", "FIXED", "HYBRID"] as const).map((mode) => {
+                      const active = zone.pricingMode === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          disabled={busyKey === `zone:${zone.id}`}
+                          onClick={() => handlePricingToggle(zone, mode)}
+                          className={`rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+                            active
+                              ? "bg-tint text-ink-accent ring-1 ring-line-brand shadow-sm"
+                              : "text-ink-muted hover:text-ink-primary"
+                          }`}
+                        >
+                          {mode === "BIDDING"
+                            ? "inDrive Bidding"
+                            : mode === "FIXED"
+                              ? "Fixed Fare"
+                              : "Hybrid"}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Transparent Digital Booking Fee Row */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-subtle bg-canvas px-4 py-3">
+                  <div>
+                    <p className="text-xs font-bold text-ink-primary">
+                      Digital Payment Booking Fee (Paystack Rides Only)
+                    </p>
+                    <p className="text-[11px] text-ink-muted">
+                      Protects Paystack processing margin without touching driver net. Cash rides
+                      always stay ₦0.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[0, 10_000, 15_000, 20_000].map((fee) => {
+                      const active = (zone.digitalBookingFeeKobo ?? 0) === fee;
+                      return (
+                        <button
+                          key={fee}
+                          type="button"
+                          disabled={busyKey === `fee:${zone.id}`}
+                          onClick={() => handleBookingFeeChange(zone, fee)}
+                          className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors ${
+                            active
+                              ? "border-line-brand bg-tint text-ink-accent"
+                              : "border-line-subtle bg-surface text-ink-secondary hover:text-ink-primary"
+                          }`}
+                        >
+                          {formatNgnFromKobo(fee)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Vehicle Category Commission Cards */}
+                <div className="grid gap-4 md:grid-cols-3">
+                  {zone.categories.map((cat) => {
+                    const effective = resolveEffectiveCommissionBps({
+                      categoryStandardBps: cat.commissionBps,
+                      promoCommissionBps: cat.promoCommissionBps,
+                      promoLabel: cat.promoLabel,
+                      promoStartsAt: cat.promoStartsAt ? new Date(cat.promoStartsAt) : null,
+                      promoEndsAt: cat.promoEndsAt ? new Date(cat.promoEndsAt) : null
+                    });
+                    return (
+                      <div
+                        key={cat.id}
+                        className="flex flex-col justify-between gap-4 rounded-2xl border border-line-subtle bg-canvas p-4"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-display text-base font-extrabold text-ink-primary">
+                              {cat.name}
+                            </span>
+                            <span className="rounded-full border border-line-brand bg-tint px-2.5 py-0.5 font-mono text-xs font-extrabold text-ink-accent">
+                              {formatCommissionPercent(effective.appliedCommissionBps)} live
+                            </span>
+                          </div>
+                          <p className="text-xs text-ink-muted">
+                            Base {formatNgnFromKobo(cat.baseFareKobo)} ·{" "}
+                            {formatNgnFromKobo(cat.perKmKobo)}/km · Min{" "}
+                            {formatNgnFromKobo(cat.minFareKobo)}
+                          </p>
+                          <p className="text-[11px] font-semibold text-ink-secondary">
+                            Standard: {formatCommissionPercent(cat.commissionBps)}
+                            {cat.promoCommissionBps != null
+                              ? ` · Promo: ${formatCommissionPercent(cat.promoCommissionBps)} (${cat.promoLabel ?? "Promo"})`
+                              : ""}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => openCommissionEditor(zone.id, cat)}
+                          className="w-full rounded-xl border border-line-strong bg-surface py-2 text-xs font-bold text-ink-primary transition-colors hover:border-line-brand hover:text-ink-accent"
+                        >
+                          Configure Commission &amp; Promo
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))}
+          </div>
+        ) : null}
+
+        {/* ================= TAB 4: DRIVER KYC & COMPLIANCE ================= */}
+        {tab === "drivers" ? (
+          <section className="rounded-[24px] border border-line-subtle bg-surface p-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-ink-primary">
+                  Driver Verification &amp; Compliance Queue
                 </h2>
+                <p className="text-xs text-ink-muted">
+                  Inspect private Cloudflare R2 KYC uploads, grant 7.5% loyalty tiers, or run
+                  automated expiry sweeps.
+                </p>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={busyKey === "sweep"}
+                  onClick={handleSweepExpired}
+                  className="flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-700 dark:text-amber-300"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Sweep Expired Docs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void downloadDriverRegistryCsv(session.accessToken)}
+                  className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-canvas px-3.5 py-2 text-xs font-bold text-ink-primary hover:border-line-brand"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Registry CSV
+                </button>
+              </div>
+            </div>
 
+            {/* Filter Pills */}
+            <div className="flex flex-wrap gap-1.5">
+              {["ALL", "UNDER_REVIEW", "PENDING_KYC", "APPROVED", "DOCS_EXPIRED", "SUSPENDED"].map(
+                (st) => {
+                  const active = driverFilter === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setDriverFilter(st)}
+                      className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                        active
+                          ? "border-line-brand bg-tint text-ink-accent"
+                          : "border-line-subtle bg-canvas text-ink-muted hover:text-ink-primary"
+                      }`}
+                    >
+                      {st.replace(/_/g, " ")}
+                    </button>
+                  );
+                }
+              )}
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-xs">
+                <thead>
+                  <tr className="border-b border-line-subtle text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    <th className="pb-3 pr-3">Driver</th>
+                    <th className="pb-3 pr-3">Status</th>
+                    <th className="pb-3 pr-3">Rating &amp; Trips</th>
+                    <th className="pb-3 pr-3">Loyalty Tier</th>
+                    <th className="pb-3 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line-subtle">
+                  {drivers.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center text-ink-muted">
+                        No drivers match this filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    drivers.map((drv) => (
+                      <tr key={drv.driverId} className="hover:bg-canvas/60">
+                        <td className="py-3.5 pr-3">
+                          <p className="font-bold text-ink-primary">
+                            {drv.fullName ?? "Unnamed Driver"}
+                          </p>
+                          <p className="text-ink-muted">{drv.phoneE164 ?? drv.email ?? "—"}</p>
+                        </td>
+                        <td className="py-3.5 pr-3">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 text-[10px] font-extrabold ${STATUS_BADGE_STYLES[drv.status]}`}
+                          >
+                            {drv.status}
+                          </span>
+                        </td>
+                        <td className="py-3.5 pr-3 font-semibold text-ink-primary">
+                          ★ {Number(drv.ratingAvg).toFixed(2)} · {drv.completedTripsCount} trips
+                        </td>
+                        <td className="py-3.5 pr-3">
+                          <button
+                            type="button"
+                            disabled={busyKey === `loy:${drv.driverId}`}
+                            onClick={() => handleToggleLoyalty(drv)}
+                            className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold ${
+                              drv.loyaltyCommissionBps != null
+                                ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                                : "border-line-subtle bg-canvas text-ink-muted hover:text-ink-primary"
+                            }`}
+                          >
+                            {drv.loyaltyCommissionBps != null
+                              ? `${formatCommissionPercent(drv.loyaltyCommissionBps)} Active`
+                              : "Grant 7.5%"}
+                          </button>
+                        </td>
+                        <td className="py-3.5 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={kycModalLoading}
+                              onClick={() => void handleOpenKycViewer(drv.driverId)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-line-brand bg-tint px-3 py-1.5 text-[11px] font-bold text-ink-accent"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Inspect Docs
+                            </button>
+                            {drv.status !== "APPROVED" ? (
+                              <button
+                                type="button"
+                                disabled={busyKey === `drv:${drv.driverId}`}
+                                onClick={() => handleDriverAction(drv, "APPROVED")}
+                                className="rounded-xl bg-emerald-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                              >
+                                Approve
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={busyKey === `drv:${drv.driverId}`}
+                                onClick={() => handleDriverAction(drv, "SUSPENDED")}
+                                className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-[11px] font-bold text-red-600 dark:text-red-400"
+                              >
+                                Suspend
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ) : null}
+      </main>
+
+      {/* ================= MODAL 1: R2 KYC DOCUMENT IMAGE VIEWER ================= */}
+      {kycViewer ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+          <div className="max-h-[88vh] w-full max-w-3xl overflow-y-auto rounded-[28px] border border-line-subtle bg-surface p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4 border-b border-line-subtle pb-4">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-ink-accent">
+                  PRIVATE CLOUDFLARE R2 KYC INSPECTION
+                </p>
+                <h3 className="font-display text-xl font-extrabold text-ink-primary">
+                  {kycViewer.driver.fullName ?? "Driver"} · {kycViewer.zoneName}
+                </h3>
+                <p className="text-xs text-ink-muted">
+                  {kycViewer.driver.phoneE164 ?? kycViewer.driver.email} · Status:{" "}
+                  <strong className="text-ink-primary">{kycViewer.driver.status}</strong>
+                  {kycViewer.vehicles[0]
+                    ? ` · ${kycViewer.vehicles[0].year} ${kycViewer.vehicles[0].make} ${kycViewer.vehicles[0].model} (${kycViewer.vehicles[0].plateNumber}, ${kycViewer.vehicles[0].engineCc ?? "—"}cc)`
+                    : ""}
+                </p>
+              </div>
               <button
                 type="button"
-                disabled={confirmBusy}
-                onClick={() => setPendingConfirm(null)}
-                aria-label="Close confirmation dialog"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-ink-muted hover:bg-canvas hover:text-ink-primary"
+                onClick={() => setKycViewer(null)}
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-line-subtle bg-canvas text-ink-primary"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <p className="mt-3 text-sm leading-relaxed text-ink-secondary">
-              {pendingConfirm.description}
-            </p>
-
-            {/* Explicit Before -> After Diff Table */}
-            <div className="mt-4 divide-y divide-line-subtle rounded-card border border-line-subtle bg-canvas px-4 py-1">
-              {pendingConfirm.changes.map((chg) => (
-                <div
-                  key={chg.label}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2.5 text-xs"
-                >
-                  <span className="font-semibold text-ink-muted">{chg.label}</span>
-                  <span className="flex items-center gap-2 font-mono font-bold">
-                    <span className="text-ink-muted line-through">{chg.before}</span>
-                    <span className="text-ink-muted">→</span>
-                    <span
-                      className={
-                        pendingConfirm.tone === "danger"
-                          ? "text-red-600 dark:text-red-400"
-                          : "text-ink-accent"
-                      }
-                    >
-                      {chg.after}
-                    </span>
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {pendingConfirm.reasonPlaceholder !== undefined && (
-              <div className="mt-4">
-                <label
-                  htmlFor="ryvv-confirm-reason"
-                  className="block text-xs font-semibold text-ink-primary"
-                >
-                  Audit Trail Note{" "}
-                  <span className="font-normal text-ink-muted">
-                    ({pendingConfirm.requireReason ? "Required" : "Optional"})
-                  </span>
-                </label>
-                <input
-                  id="ryvv-confirm-reason"
-                  type="text"
-                  value={confirmReason}
-                  onChange={(e) => setConfirmReason(e.target.value)}
-                  placeholder={pendingConfirm.reasonPlaceholder}
-                  className="mt-1.5 h-11 w-full rounded-input border border-line-strong bg-canvas px-3 text-xs text-ink-primary placeholder:text-ink-muted focus:border-brand-primary focus:outline-none focus:ring-2 focus:ring-brand-primary/25"
-                />
+            {kycViewer.documents.length === 0 ? (
+              <p className="py-10 text-center text-sm text-ink-muted">
+                No KYC documents uploaded by this driver yet.
+              </p>
+            ) : (
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                {kycViewer.documents.map((doc) => (
+                  <div
+                    key={doc.id}
+                    className="overflow-hidden rounded-2xl border border-line-subtle bg-canvas"
+                  >
+                    <div className="relative flex h-44 items-center justify-center bg-slate-900/40">
+                      {doc.provider === "cloudflare-r2" ? (
+                        // Signed 5-minute R2 object preview
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={doc.viewUrl}
+                          alt={doc.docType}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span className="px-4 text-center text-xs text-ink-muted">
+                          Local dev placeholder ({doc.storageKey})
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-2 p-3.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-extrabold text-ink-primary">
+                          {doc.docType.replace(/_/g, " ")}
+                        </p>
+                        <p className="text-[11px] text-ink-muted">
+                          {doc.status}
+                          {doc.expiresAt
+                            ? ` · Exp ${new Date(doc.expiresAt).toLocaleDateString()}`
+                            : ""}
+                        </p>
+                      </div>
+                      <a
+                        href={doc.viewUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-line-brand bg-tint px-2.5 py-1 text-[11px] font-bold text-ink-accent"
+                      >
+                        Full view <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  </div>
+                ))}
               </div>
             )}
 
-            <p className="mt-4 rounded-input border border-line-subtle bg-canvas px-3 py-2 text-[11px] leading-relaxed text-ink-muted">
-              {pendingConfirm.impactNotice}
-            </p>
-
-            <div className="mt-5 flex flex-wrap items-center justify-end gap-2.5">
+            <div className="mt-6 flex flex-wrap justify-end gap-2 border-t border-line-subtle pt-4">
               <button
                 type="button"
-                disabled={confirmBusy}
-                onClick={() => setPendingConfirm(null)}
-                className="min-h-[42px] rounded-full border border-line-strong bg-canvas px-5 text-xs font-semibold text-ink-primary transition-colors hover:border-brand-primary disabled:opacity-50"
+                onClick={() => setKycViewer(null)}
+                className="rounded-full border border-line-strong bg-canvas px-5 py-2.5 text-xs font-bold text-ink-primary"
+              >
+                Close
+              </button>
+              {kycViewer.driver.status !== "APPROVED" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const row = drivers.find((d) => d.driverId === kycViewer.driver.driverId);
+                    if (row) handleDriverAction(row, "APPROVED");
+                  }}
+                  className="ryvv-cta-gradient rounded-full px-5 py-2.5 text-xs font-bold text-white"
+                >
+                  Approve Driver Now
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ================= MODAL 2: COMMISSION & PROMO EDITOR ================= */}
+      {editingCat ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-[26px] border border-line-subtle bg-surface p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg font-extrabold text-ink-primary">
+                {editingCat.category.name} Commission
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingCat(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-line-subtle bg-canvas"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Founder-Approved Launch Ladder Presets */}
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: "5% Launch Promo", std: "10", promo: "5", tag: "First 30 Days Launch" },
+                { label: "7.5% Intro", std: "10", promo: "7.5", tag: "Lagos Intro Rate" },
+                { label: "10% Standard", std: "10", promo: "", tag: "" }
+              ].map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    setEditingCat((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            standardPct: preset.std,
+                            promoPct: preset.promo,
+                            promoLabel: preset.tag
+                          }
+                        : prev
+                    )
+                  }
+                  className="rounded-full border border-line-brand bg-tint px-3 py-1 text-[11px] font-bold text-ink-accent"
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[11px] font-bold text-ink-muted">Standard Rate (%)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editingCat.standardPct}
+                  onChange={(e) =>
+                    setEditingCat((p) => (p ? { ...p, standardPct: e.target.value } : p))
+                  }
+                  className="mt-1 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm font-bold text-ink-primary"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold text-ink-muted">Promo Rate (% opt)</span>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={editingCat.promoPct}
+                  onChange={(e) =>
+                    setEditingCat((p) => (p ? { ...p, promoPct: e.target.value } : p))
+                  }
+                  placeholder="Blank = off"
+                  className="mt-1 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm font-bold text-ink-primary"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="text-[11px] font-bold text-ink-muted">Promo Label</span>
+                <input
+                  type="text"
+                  value={editingCat.promoLabel}
+                  onChange={(e) =>
+                    setEditingCat((p) => (p ? { ...p, promoLabel: e.target.value } : p))
+                  }
+                  placeholder="Launch Promo"
+                  className="mt-1 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm font-medium text-ink-primary"
+                />
+              </label>
+              <label className="block">
+                <span className="text-[11px] font-bold text-ink-muted">Promo End Date</span>
+                <input
+                  type="date"
+                  value={editingCat.promoEndsDate}
+                  onChange={(e) =>
+                    setEditingCat((p) => (p ? { ...p, promoEndsDate: e.target.value } : p))
+                  }
+                  className="mt-1 w-full rounded-xl border border-line-strong bg-canvas px-3 py-2 text-sm font-medium text-ink-primary"
+                />
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingCat(null)}
+                className="rounded-full border border-line-strong bg-canvas px-4 py-2 text-xs font-bold"
               >
                 Cancel
               </button>
               <button
                 type="button"
-                disabled={
-                  confirmBusy ||
-                  (pendingConfirm.requireReason === true && confirmReason.trim().length < 3)
-                }
+                onClick={handleSaveCommission}
+                className="ryvv-cta-gradient rounded-full px-5 py-2 text-xs font-bold text-white"
+              >
+                Review &amp; Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* ================= MODAL 3: GOVERNANCE CONFIRMATION (BEFORE -> AFTER DIFF) ================= */}
+      {pendingConfirm ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-[26px] border border-line-subtle bg-surface p-6 shadow-2xl space-y-4">
+            <div>
+              <p className="text-[10px] font-extrabold uppercase tracking-[0.14em] text-ink-accent">
+                GOVERNANCE CONFIRMATION
+              </p>
+              <h3 className="mt-1 font-display text-lg font-extrabold text-ink-primary">
+                {pendingConfirm.title}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-ink-muted">
+                {pendingConfirm.description}
+              </p>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-line-subtle bg-canvas p-3.5 text-xs">
+              {pendingConfirm.changes.map((c) => (
+                <div key={c.label} className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-ink-muted">{c.label}</span>
+                  <span className="font-bold text-ink-primary">
+                    <span className="text-ink-muted line-through">{c.before}</span> →{" "}
+                    <span className="text-ink-accent">{c.after}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <p className="rounded-xl border border-line-brand bg-tint/70 px-3 py-2 text-[11px] font-medium text-ink-secondary">
+              {pendingConfirm.impactNotice}
+            </p>
+
+            <label className="block">
+              <span className="text-[11px] font-bold text-ink-secondary">
+                Audit Log Reason {pendingConfirm.requireReason ? "(Required)" : "(Optional)"}
+              </span>
+              <input
+                type="text"
+                value={confirmReason}
+                onChange={(e) => setConfirmReason(e.target.value)}
+                placeholder={pendingConfirm.reasonPlaceholder ?? "Enter audit note..."}
+                className="mt-1 w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 text-xs font-medium text-ink-primary focus:border-brand-primary focus:outline-none"
+              />
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={confirmBusy}
+                onClick={() => setPendingConfirm(null)}
+                className="rounded-full border border-line-strong bg-canvas px-4 py-2.5 text-xs font-bold text-ink-primary"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={confirmBusy}
                 onClick={() => void executeConfirmation()}
-                className={`min-h-[42px] rounded-full px-5 text-xs font-semibold text-white shadow-sm transition-opacity disabled:opacity-50 ${
+                className={`rounded-full px-5 py-2.5 text-xs font-bold text-white shadow-md ${
                   pendingConfirm.tone === "danger"
                     ? "bg-red-600 hover:bg-red-700"
                     : "ryvv-cta-gradient"
@@ -1340,7 +1580,7 @@ export function OpsDashboard({
             </div>
           </div>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }
