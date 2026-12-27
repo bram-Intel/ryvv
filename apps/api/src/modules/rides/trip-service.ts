@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import {
   and,
+  asc,
   desc,
   driverProfiles,
   eq,
@@ -9,7 +10,9 @@ import {
   serviceZones,
   sql,
   tripEvents,
+  tripMessages,
   tripOffers,
+  tripRatings,
   trips,
   users,
   vehicleCategories,
@@ -29,6 +32,7 @@ import {
   type CreateTripRequestInput,
   type ResolvedTripPricingMode,
   type SubmitDriverOfferInput,
+  type TripChatMessagePayload,
   type TripStatus,
   type UserRole,
   type ZonePricingRule
@@ -37,8 +41,10 @@ import type { Redis } from "ioredis";
 import { LockAcquisitionError, withDistributedLock } from "../../lib/locks.js";
 import { recordAuditLog } from "../audit/audit-service.js";
 import type { GeoMatchingService } from "../geo/geo-service.js";
+import { computeRoadRoute } from "../geo/route-provider.js";
 import { LedgerDomainError, type LedgerService } from "../ledger/ledger-service.js";
 import type { RealtimeGateway } from "../realtime/socket-gateway.js";
+import { sendTripReceiptEmail } from "./receipt-mailer.js";
 
 export class TripDomainError extends Error {
   constructor(
@@ -226,17 +232,19 @@ export class TripService {
     return matched.map((m) => m.driverId);
   }
 
-  /** Estimates fares for all active vehicle categories in pickup's service zone */
+  /** Estimates fares & road-snapped polyline for all active vehicle categories in pickup's zone */
   async estimateFares(input: {
     pickup: { lat: number; lng: number };
     dropoff: { lat: number; lng: number };
   }) {
     const zone = await this.resolveZoneByPoint(input.pickup.lat, input.pickup.lng);
-    const { distanceMeters, durationSeconds } = estimateRouteMetrics(
-      input.pickup,
-      input.dropoff,
-      zone.slug
-    );
+    const route = await computeRoadRoute({
+      redis: this.redis,
+      pickup: input.pickup,
+      dropoff: input.dropoff,
+      zoneSlug: zone.slug
+    });
+    const { distanceMeters, durationSeconds } = route;
 
     const categories = await this.db
       .select()
@@ -252,7 +260,13 @@ export class TripService {
         stateLevyKobo: zone.stateLevyKobo,
         digitalBookingFeeKobo: zone.digitalBookingFeeKobo
       },
-      route: { distanceMeters, durationSeconds },
+      route: {
+        distanceMeters,
+        durationSeconds,
+        polyline: route.polyline,
+        points: route.points,
+        source: route.source
+      },
       estimates: categories.map((cat) => {
         const rule = buildPricingRule(cat, zone);
         const breakdown = calculateFareEstimate({ distanceMeters, durationSeconds, rule });
@@ -981,6 +995,28 @@ export class TripService {
           updatedAt: now
         })
         .where(eq(driverProfiles.id, driver.id));
+
+      // Non-blocking branded Resend email receipt to rider if email is on file
+      void this.db
+        .select({ email: users.email, fullName: users.fullName })
+        .from(users)
+        .where(eq(users.id, updated.riderId))
+        .limit(1)
+        .then(([rider]) => {
+          if (!rider?.email) return;
+          return sendTripReceiptEmail({
+            toEmail: rider.email,
+            riderName: rider.fullName ?? "RYVV Rider",
+            tripId: updated.id,
+            pickupAddress: updated.pickupAddress,
+            dropoffAddress: updated.dropoffAddress,
+            fareKobo: updated.agreedFareKobo ?? updated.proposedFareKobo,
+            bookingFeeKobo: updated.riderBookingFeeKobo ?? 0,
+            paymentMethod: updated.paymentMethod,
+            completedAtIso: (updated.completedAt ?? now).toISOString()
+          });
+        })
+        .catch(() => undefined);
     }
 
     this.realtime.emitTripStateUpdate(updated.id, updated.riderId, driverUserId, {
@@ -1195,7 +1231,13 @@ export class TripService {
     }
 
     if (!activeTrip) {
-      return { activeTrip: null, offers: [], driverLocation: null };
+      return {
+        activeTrip: null,
+        offers: [],
+        driverLocation: null,
+        assignedDriver: null,
+        routePoints: [] as Array<{ lat: number; lng: number }>
+      };
     }
 
     const offers =
@@ -1211,13 +1253,294 @@ export class TripService {
       ? await this.geoService.getLiveDriver(activeTrip.driverId)
       : null;
 
+    // Enriched assigned driver & vehicle details for Rider in-trip card
+    let assignedDriver: {
+      driverId: string;
+      fullName: string;
+      phoneE164: string | null;
+      ratingAvg: number;
+      completedTripsCount: number;
+      vehicle: {
+        make: string;
+        model: string;
+        year: number;
+        color: string;
+        plateNumber: string;
+      } | null;
+    } | null = null;
+
+    if (activeTrip.driverId) {
+      const [drvRow] = await this.db
+        .select({
+          driverId: driverProfiles.id,
+          userId: driverProfiles.userId,
+          ratingAvg: driverProfiles.ratingAvg,
+          completedTripsCount: driverProfiles.completedTripsCount
+        })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, activeTrip.driverId))
+        .limit(1);
+
+      if (drvRow) {
+        const [[drvUser], [veh]] = await Promise.all([
+          this.db
+            .select({ fullName: users.fullName, phoneE164: users.phoneE164 })
+            .from(users)
+            .where(eq(users.id, drvRow.userId))
+            .limit(1),
+          this.db
+            .select({
+              make: vehicles.make,
+              model: vehicles.model,
+              year: vehicles.year,
+              color: vehicles.color,
+              plateNumber: vehicles.plateNumber
+            })
+            .from(vehicles)
+            .where(and(eq(vehicles.driverId, drvRow.driverId), eq(vehicles.isPrimary, true)))
+            .limit(1)
+        ]);
+
+        assignedDriver = {
+          driverId: drvRow.driverId,
+          fullName: drvUser?.fullName ?? "RYVV Partner Driver",
+          phoneE164: drvUser?.phoneE164 ?? null,
+          ratingAvg: Number(drvRow.ratingAvg),
+          completedTripsCount: drvRow.completedTripsCount,
+          vehicle: veh ?? null
+        };
+      }
+    }
+
+    const activeRoute = await computeRoadRoute({
+      redis: this.redis,
+      pickup: { lat: activeTrip.pickupLat, lng: activeTrip.pickupLng },
+      dropoff: { lat: activeTrip.dropoffLat, lng: activeTrip.dropoffLng },
+      zoneSlug: "lagos"
+    });
+
     return {
       activeTrip,
       offers,
       driverLocation: liveDriver
         ? { lat: liveDriver.lat, lng: liveDriver.lng, heading: liveDriver.heading }
-        : null
+        : null,
+      assignedDriver,
+      routePoints: activeRoute.points
     };
+  }
+
+  /** Fetches in-trip chat messages for authorized Rider or assigned Driver */
+  async getTripMessages(userId: string, role: UserRole, tripId: string) {
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, driverId: trips.driverId })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+
+    let driverUserId: string | null = null;
+    if (trip.driverId) {
+      const [drv] = await this.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      driverUserId = drv?.userId ?? null;
+    }
+
+    const allowed =
+      userId === trip.riderId ||
+      (driverUserId && userId === driverUserId) ||
+      role === "ADMIN" ||
+      role === "OPS";
+    if (!allowed) {
+      throw new TripDomainError(403, "FORBIDDEN", "You do not have access to this trip chat.");
+    }
+
+    const rows = await this.db
+      .select({
+        id: tripMessages.id,
+        tripId: tripMessages.tripId,
+        senderUserId: tripMessages.senderUserId,
+        senderRole: tripMessages.senderRole,
+        body: tripMessages.body,
+        createdAt: tripMessages.createdAt,
+        senderName: users.fullName
+      })
+      .from(tripMessages)
+      .leftJoin(users, eq(tripMessages.senderUserId, users.id))
+      .where(eq(tripMessages.tripId, trip.id))
+      .orderBy(asc(tripMessages.createdAt))
+      .limit(100);
+
+    return {
+      messages: rows.map((r) => ({
+        id: r.id,
+        tripId: r.tripId,
+        senderUserId: r.senderUserId,
+        senderRole: r.senderRole === "FINANCE" ? ("ADMIN" as const) : r.senderRole,
+        senderName: r.senderName ?? (r.senderRole === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+        body: r.body,
+        createdAtIso: r.createdAt.toISOString()
+      }))
+    };
+  }
+
+  /** Persists and broadcasts an in-trip masked chat message */
+  async sendTripMessage(userId: string, role: UserRole, tripId: string, body: string) {
+    const cleanBody = body.trim().slice(0, 500);
+    if (!cleanBody) {
+      throw new TripDomainError(400, "EMPTY_MESSAGE", "Message cannot be empty.");
+    }
+
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, driverId: trips.driverId })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+
+    let driverUserId: string | null = null;
+    if (trip.driverId) {
+      const [drv] = await this.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      driverUserId = drv?.userId ?? null;
+    }
+
+    const allowed =
+      userId === trip.riderId ||
+      (driverUserId && userId === driverUserId) ||
+      role === "ADMIN" ||
+      role === "OPS";
+    if (!allowed) {
+      throw new TripDomainError(403, "FORBIDDEN", "Not authorized to message in this trip.");
+    }
+
+    const [[sender], [saved]] = await Promise.all([
+      this.db.select({ fullName: users.fullName }).from(users).where(eq(users.id, userId)).limit(1),
+      this.db
+        .insert(tripMessages)
+        .values({
+          tripId: trip.id,
+          senderUserId: userId,
+          senderRole: role,
+          body: cleanBody
+        })
+        .returning()
+    ]);
+
+    const payload: TripChatMessagePayload = {
+      id: saved!.id,
+      tripId: trip.id,
+      senderUserId: userId,
+      senderRole: role === "FINANCE" ? "ADMIN" : role,
+      senderName: sender?.fullName ?? (role === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+      body: saved!.body,
+      createdAtIso: saved!.createdAt.toISOString()
+    };
+
+    this.realtime.emitTripChatMessage(trip.id, trip.riderId, driverUserId, payload);
+    return { message: payload };
+  }
+
+  /** Two-way trip rating (1-5 stars + tags) updating driver's rolling rating average */
+  async rateTrip(
+    raterUserId: string,
+    raterRole: UserRole,
+    tripId: string,
+    input: { stars: number; tags?: string[]; comment?: string }
+  ) {
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+    if (trip.status !== "COMPLETED") {
+      throw new TripDomainError(
+        409,
+        "TRIP_NOT_COMPLETED",
+        "Trips can only be rated after completion."
+      );
+    }
+    if (!trip.driverId) {
+      throw new TripDomainError(409, "NO_DRIVER_ASSIGNED", "No driver assigned to this trip.");
+    }
+
+    const [driver] = await this.db
+      .select({ id: driverProfiles.id, userId: driverProfiles.userId })
+      .from(driverProfiles)
+      .where(eq(driverProfiles.id, trip.driverId))
+      .limit(1);
+
+    if (!driver) {
+      throw new TripDomainError(404, "DRIVER_NOT_FOUND", "Assigned driver record not found.");
+    }
+
+    const isRider = raterUserId === trip.riderId;
+    const isDriver = raterUserId === driver.userId;
+    if (!isRider && !isDriver) {
+      throw new TripDomainError(403, "FORBIDDEN", "Only trip participants can submit ratings.");
+    }
+
+    const ratedUserId = isRider ? driver.userId : trip.riderId;
+
+    const [existing] = await this.db
+      .select({ id: tripRatings.id })
+      .from(tripRatings)
+      .where(and(eq(tripRatings.tripId, trip.id), eq(tripRatings.raterUserId, raterUserId)))
+      .limit(1);
+
+    if (existing) {
+      throw new TripDomainError(409, "ALREADY_RATED", "You have already rated this trip.");
+    }
+
+    const [rating] = await this.db
+      .insert(tripRatings)
+      .values({
+        tripId: trip.id,
+        raterUserId,
+        ratedUserId,
+        raterRole,
+        stars: input.stars,
+        tags: input.tags ?? [],
+        comment: input.comment?.trim() || null
+      })
+      .returning();
+
+    // Update driver's rolling average rating when rated by a rider
+    let updatedDriverRatingAvg: number | null = null;
+    if (isRider) {
+      const [agg] = await this.db
+        .select({
+          avgStars: sql<string>`ROUND(AVG(${tripRatings.stars})::numeric, 2)::text`
+        })
+        .from(tripRatings)
+        .where(eq(tripRatings.ratedUserId, driver.userId));
+
+      if (agg?.avgStars) {
+        updatedDriverRatingAvg = Number(agg.avgStars);
+        await this.db
+          .update(driverProfiles)
+          .set({ ratingAvg: agg.avgStars, updatedAt: new Date() })
+          .where(eq(driverProfiles.id, driver.id));
+      }
+    }
+
+    return { rating: rating!, updatedDriverRatingAvg };
   }
 
   /** Returns recent completed, cancelled, or active trip history for Rider or Driver */

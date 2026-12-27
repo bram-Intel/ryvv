@@ -28,6 +28,16 @@ const sosBodySchema = z.object({
   lng: z.number().min(-180).max(180).optional()
 });
 
+const chatMessageBodySchema = z.object({
+  body: z.string().min(1).max(500)
+});
+
+const rateTripBodySchema = z.object({
+  stars: z.number().int().min(1).max(5),
+  tags: z.array(z.string().max(40)).max(6).optional(),
+  comment: z.string().max(400).optional()
+});
+
 function handleTripError(reply: FastifyReply, err: unknown) {
   if (err instanceof TripDomainError) {
     return reply.code(err.statusCode).send({
@@ -290,6 +300,76 @@ export function registerTripRoutes(
       }
       try {
         const result = await tripService.triggerSosIncident(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.tripId,
+          body.data
+        );
+        return reply.code(201).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** GET /v1/trips/:tripId/messages — Fetch in-trip masked chat history */
+  app.get(
+    "/v1/trips/:tripId/messages",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid tripId." } });
+      }
+      try {
+        const result = await tripService.getTripMessages(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.tripId
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** POST /v1/trips/:tripId/messages — Send in-trip chat message (persisted + live Socket.IO push) */
+  app.post(
+    "/v1/trips/:tripId/messages",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      const body = chatMessageBodySchema.safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid chat message." } });
+      }
+      try {
+        const result = await tripService.sendTripMessage(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.tripId,
+          body.data.body
+        );
+        return reply.code(201).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** POST /v1/trips/:tripId/rate — Two-way 1–5 star trip rating + feedback tags */
+  app.post(
+    "/v1/trips/:tripId/rate",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      const body = rateTripBodySchema.safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid rating payload." } });
+      }
+      try {
+        const result = await tripService.rateTrip(
           request.authUser!.sub,
           request.authUser!.role,
           params.data.tripId,

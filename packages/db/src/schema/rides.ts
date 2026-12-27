@@ -6,6 +6,7 @@ import {
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
   varchar
 } from "drizzle-orm/pg-core";
@@ -122,5 +123,49 @@ export const tripEvents = pgTable(
   },
   (table) => [
     index("idx_trip_events_trip_created").on(table.tripId, table.createdAt)
+  ]
+);
+
+export const tripRatings = pgTable(
+  "trip_ratings",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    raterUserId: uuid("rater_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    ratedUserId: uuid("rated_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    raterRole: userRoleEnum("rater_role").notNull(),
+    stars: integer("stars").notNull(),
+    tags: jsonb("tags").$type<string[]>().notNull().default([]),
+    comment: text("comment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    uniqueIndex("uq_trip_ratings_trip_rater").on(table.tripId, table.raterUserId),
+    index("idx_trip_ratings_rated_created").on(table.ratedUserId, table.createdAt)
+  ]
+);
+
+export const tripMessages = pgTable(
+  "trip_messages",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    tripId: uuid("trip_id")
+      .notNull()
+      .references(() => trips.id, { onDelete: "cascade" }),
+    senderUserId: uuid("sender_user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    senderRole: userRoleEnum("sender_role").notNull(),
+    body: varchar("body", { length: 500 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [
+    index("idx_trip_messages_trip_created").on(table.tripId, table.createdAt)
   ]
 );

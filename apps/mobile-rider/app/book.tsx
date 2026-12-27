@@ -21,7 +21,9 @@ import {
   ArrowLeft,
   Clock,
   MapPin,
+  MessageSquare,
   Minus,
+  Phone,
   Plus,
   Search,
   X
@@ -36,6 +38,7 @@ import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   getCityLandmarks,
   RyvvButton,
+  RyvvCancelReasonModal,
   RyvvCardWaveIcon,
   RyvvCashIcon,
   RyvvFadeSlide,
@@ -50,9 +53,12 @@ import {
   RyvvSkeleton,
   RyvvSlidingPillTrack,
   RyvvSosBeaconIcon,
+  RyvvTripChatModal,
+  RyvvTripRatingModal,
   RyvvValuePop,
   useRyvvAuth,
   useRyvvTheme,
+  type AssignedDriverSummary,
   type CachedPlaceResult,
   type CategoryFareEstimate,
   type MapStopPoint,
@@ -91,8 +97,18 @@ export default function RiderMapBookingScreen() {
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD">("CASH");
 
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
+  const [assignedDriver, setAssignedDriver] = useState<AssignedDriverSummary | null>(null);
+  const [activeRoutePoints, setActiveRoutePoints] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [driverEtaSeconds, setDriverEtaSeconds] = useState<number | null>(null);
   const [incomingOffers, setIncomingOffers] = useState<TripOfferPayload[]>([]);
   const [driverLocation, setDriverLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [ratingPrompt, setRatingPrompt] = useState<{
+    tripId: string;
+    driverName: string;
+    fareLabel: string;
+  } | null>(null);
 
   const [pickerTarget, setPickerTarget] = useState<"pickup" | "dropoff" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -114,6 +130,8 @@ export default function RiderMapBookingScreen() {
       const res = await api.getActiveTrip();
       setActiveTrip(res.activeTrip);
       setDriverLocation(res.driverLocation);
+      setAssignedDriver(res.assignedDriver ?? null);
+      setActiveRoutePoints(res.routePoints ?? []);
       if (res.activeTrip) {
         socket.joinTripRoom(res.activeTrip.id);
         setIncomingOffers(
@@ -132,6 +150,7 @@ export default function RiderMapBookingScreen() {
         );
       } else {
         setIncomingOffers([]);
+        setDriverEtaSeconds(null);
       }
     } catch {
       // ignore offline
@@ -154,6 +173,18 @@ export default function RiderMapBookingScreen() {
       setIncomingOffers((prev) => prev.filter((i) => i.offerId !== offerId));
     };
     const onTripState = (payload: TripStateUpdatePayload) => {
+      if (payload.status === "ACCEPTED") {
+        void syncActiveTrip();
+      }
+      if (payload.status === "COMPLETED") {
+        setRatingPrompt({
+          tripId: payload.tripId,
+          driverName: assignedDriver?.fullName ?? "your RYVV driver",
+          fareLabel: formatNgnFromKobo(
+            payload.agreedFareKobo ?? activeTrip?.agreedFareKobo ?? activeTrip?.proposedFareKobo ?? 0
+          )
+        });
+      }
       setActiveTrip((prev) =>
         prev && prev.id === payload.tripId
           ? {
@@ -175,11 +206,15 @@ export default function RiderMapBookingScreen() {
       ) {
         socket.leaveTripRoom(payload.tripId);
         setNotice(null);
+        setChatOpen(false);
         void syncActiveTrip();
       }
     };
-    const onDriverLocation = (payload: { location: { lat: number; lng: number } }) => {
+    const onDriverLocation = (payload: { location: { lat: number; lng: number }; etaSeconds?: number }) => {
       setDriverLocation(payload.location);
+      if (typeof payload.etaSeconds === "number") {
+        setDriverEtaSeconds(payload.etaSeconds);
+      }
     };
 
     raw.on("trip:offer:received", onOfferReceived);
@@ -306,15 +341,17 @@ export default function RiderMapBookingScreen() {
     }
   };
 
-  const handleCancelTrip = async () => {
+  const handleCancelTrip = async (reason = "Cancelled by rider") => {
     if (!activeTrip) return;
     setBusy(true);
     setNotice(null);
     try {
-      await api.cancelTrip(activeTrip.id, "Cancelled by rider");
+      await api.cancelTrip(activeTrip.id, reason);
       socket.leaveTripRoom(activeTrip.id);
       setActiveTrip(null);
+      setAssignedDriver(null);
       setIncomingOffers([]);
+      setCancelModalOpen(false);
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
@@ -426,6 +463,11 @@ export default function RiderMapBookingScreen() {
               : dropoff
           }
           driverCoords={driverLocation}
+          routeCoordinates={
+            activeTrip && activeRoutePoints.length >= 2
+              ? activeRoutePoints
+              : estimate?.route.points
+          }
           showPickupCallout={!activeTrip}
           onPressPickupCallout={() => setPickerTarget("pickup")}
           onPressRecenter={() => void handleRecenterGps()}
@@ -561,6 +603,91 @@ export default function RiderMapBookingScreen() {
                   </Text>
                 </View>
               </View>
+
+              {/* Enriched In-Trip Driver Details Card + Live ETA + Masked Chat & Call */}
+              {assignedDriver &&
+              (activeTrip.status === "ACCEPTED" ||
+                activeTrip.status === "DRIVER_ARRIVED" ||
+                activeTrip.status === "IN_PROGRESS") ? (
+                <View
+                  style={[
+                    styles.driverCard,
+                    { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                  ]}
+                >
+                  <View style={[styles.driverAvatar, { backgroundColor: theme.brand.primary }]}>
+                    <Text style={styles.driverAvatarText}>
+                      {assignedDriver.fullName.slice(0, 1).toUpperCase()}
+                    </Text>
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={styles.driverNameRow}>
+                      <Text
+                        style={[styles.driverName, { color: theme.text.primary }]}
+                        numberOfLines={1}
+                      >
+                        {assignedDriver.fullName}
+                      </Text>
+                      <Text style={[styles.driverRating, { color: theme.text.brandAccent }]}>
+                        ★ {assignedDriver.ratingAvg.toFixed(1)}
+                      </Text>
+                    </View>
+                    <Text style={[styles.driverVeh, { color: theme.text.muted }]} numberOfLines={1}>
+                      {assignedDriver.vehicle
+                        ? `${assignedDriver.vehicle.color} ${assignedDriver.vehicle.make} ${assignedDriver.vehicle.model}`
+                        : "Verified RYVV Partner"}
+                    </Text>
+                    <View style={styles.driverChipsRow}>
+                      {assignedDriver.vehicle?.plateNumber ? (
+                        <View
+                          style={[
+                            styles.plateBadge,
+                            { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong }
+                          ]}
+                        >
+                          <Text style={[styles.plateText, { color: theme.text.primary }]}>
+                            {assignedDriver.vehicle.plateNumber}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {driverEtaSeconds ? (
+                        <Text style={[styles.etaText, { color: theme.text.brandAccent }]}>
+                          ~{Math.max(1, Math.round(driverEtaSeconds / 60))} min ETA
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  <View style={styles.commBtns}>
+                    <RyvvPressableScale
+                      scaleTo={0.9}
+                      onPress={() => setChatOpen(true)}
+                      accessibilityLabel="Chat with driver"
+                      style={[
+                        styles.commBtn,
+                        { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                      ]}
+                    >
+                      <MessageSquare size={17} color={theme.text.brandAccent} />
+                    </RyvvPressableScale>
+                    {assignedDriver.phoneE164 ? (
+                      <RyvvPressableScale
+                        scaleTo={0.9}
+                        onPress={() =>
+                          void Linking.openURL(`tel:${assignedDriver.phoneE164}`).catch(() => undefined)
+                        }
+                        accessibilityLabel="Call driver"
+                        style={[
+                          styles.commBtn,
+                          { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                        ]}
+                      >
+                        <Phone size={17} color={theme.text.primary} />
+                      </RyvvPressableScale>
+                    ) : null}
+                  </View>
+                </View>
+              ) : null}
 
               {activeTrip.pickupPin &&
               (activeTrip.status === "ACCEPTED" || activeTrip.status === "DRIVER_ARRIVED") ? (
@@ -709,7 +836,7 @@ export default function RiderMapBookingScreen() {
               {activeTrip.status !== "IN_PROGRESS" ? (
                 <Pressable
                   disabled={busy}
-                  onPress={() => void handleCancelTrip()}
+                  onPress={() => setCancelModalOpen(true)}
                   style={styles.cancelRow}
                 >
                   <Text style={[styles.cancelText, { color: theme.text.muted }]}>
@@ -985,6 +1112,32 @@ export default function RiderMapBookingScreen() {
           )}
         </ScrollView>
       </RyvvSheetEntrance>
+
+      {/* In-Trip Masked Chat Modal */}
+      <RyvvTripChatModal
+        visible={chatOpen}
+        tripId={activeTrip?.id ?? null}
+        counterpartyName={assignedDriver?.fullName ?? "RYVV Driver"}
+        role="RIDER"
+        onClose={() => setChatOpen(false)}
+      />
+
+      {/* Structured Cancellation Reason Modal */}
+      <RyvvCancelReasonModal
+        visible={cancelModalOpen}
+        busy={busy}
+        onSelectReason={(reason) => void handleCancelTrip(reason)}
+        onClose={() => setCancelModalOpen(false)}
+      />
+
+      {/* Post-Trip 1-5 Star Rating Modal */}
+      <RyvvTripRatingModal
+        visible={ratingPrompt !== null}
+        tripId={ratingPrompt?.tripId ?? null}
+        subjectName={ratingPrompt?.driverName ?? "your RYVV driver"}
+        fareLabel={ratingPrompt?.fareLabel}
+        onDone={() => setRatingPrompt(null)}
+      />
 
       {/* Clean Destination / Pickup Search Modal */}
       <Modal
@@ -1266,6 +1419,44 @@ const styles = StyleSheet.create({
   pinTitle: { fontSize: 13, fontWeight: "800" },
   pinHint: { fontSize: 12, marginTop: 2 },
   pinDigits: { fontSize: 24, fontWeight: "900", letterSpacing: 4 },
+  driverCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 11,
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 12
+  },
+  driverAvatar: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  driverAvatarText: { color: "#FFFFFF", fontSize: 18, fontWeight: "800" },
+  driverNameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  driverName: { fontSize: 15, fontWeight: "800", flexShrink: 1 },
+  driverRating: { fontSize: 12.5, fontWeight: "800" },
+  driverVeh: { fontSize: 12, marginTop: 1 },
+  driverChipsRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 5 },
+  plateBadge: {
+    borderRadius: 7,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2
+  },
+  plateText: { fontSize: 11, fontWeight: "800", letterSpacing: 0.6 },
+  etaText: { fontSize: 11.5, fontWeight: "800" },
+  commBtns: { flexDirection: "row", gap: 6 },
+  commBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   offersList: { gap: 8 },
   waitingText: { fontSize: 13, lineHeight: 19 },
   offerCard: {

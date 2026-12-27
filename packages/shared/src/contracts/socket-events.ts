@@ -47,12 +47,23 @@ export interface DriverLocationBroadcastPayload {
   timestampMs: number;
 }
 
+export interface TripChatMessagePayload {
+  id: string;
+  tripId: string;
+  senderUserId: string;
+  senderRole: "RIDER" | "DRIVER" | "ADMIN" | "OPS";
+  senderName: string;
+  body: string;
+  createdAtIso: string;
+}
+
 /** Strictly typed Socket.IO events emitted by Mobile/Admin clients to API */
 export interface ClientToServerEvents {
   "driver:location:ping": (payload: DriverLocationPing) => void;
   "driver:availability:set": (payload: { online: boolean }) => void;
   "trip:room:join": (payload: { tripId: string }) => void;
   "trip:room:leave": (payload: { tripId: string }) => void;
+  "trip:chat:send": (payload: { tripId: string; body: string }) => void;
 }
 
 /** Strictly typed Socket.IO events pushed by API to Mobile/Admin clients */
@@ -61,6 +72,7 @@ export interface ServerToClientEvents {
   "trip:offer:received": (payload: TripOfferPayload) => void;
   "trip:offer:expired": (payload: { tripId: string; offerId: string }) => void;
   "trip:driver:location": (payload: DriverLocationBroadcastPayload) => void;
+  "trip:chat:message": (payload: TripChatMessagePayload) => void;
   "driver:trip:request": (payload: {
     tripId: string;
     pricingMode: ResolvedTripPricingMode;

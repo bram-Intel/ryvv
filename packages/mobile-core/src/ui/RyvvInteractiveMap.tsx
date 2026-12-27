@@ -16,6 +16,8 @@ export interface RyvvInteractiveMapProps {
   pickup: MapStopPoint;
   dropoff?: MapStopPoint | null;
   driverCoords?: { lat: number; lng: number } | null;
+  /** Optional road-snapped polyline points from OSRM / Routes API */
+  routeCoordinates?: Array<{ lat: number; lng: number }>;
   showPickupCallout?: boolean;
   onPressPickupCallout?: () => void;
   onPressRecenter?: () => void;
@@ -46,6 +48,7 @@ export function RyvvInteractiveMap({
   pickup,
   dropoff,
   driverCoords,
+  routeCoordinates,
   showPickupCallout = true,
   onPressPickupCallout,
   onPressRecenter,
@@ -55,6 +58,16 @@ export function RyvvInteractiveMap({
 }: RyvvInteractiveMapProps) {
   const { theme, isDark } = useRyvvTheme();
   const mapRef = useRef<MapView | null>(null);
+
+  const polylineCoords =
+    routeCoordinates && routeCoordinates.length >= 2
+      ? routeCoordinates.map((pt) => ({ latitude: pt.lat, longitude: pt.lng }))
+      : dropoff
+        ? [
+            { latitude: pickup.lat, longitude: pickup.lng },
+            { latitude: dropoff.lat, longitude: dropoff.lng }
+          ]
+        : [];
 
   const region: Region = {
     latitude: pickup.lat,
@@ -141,24 +154,22 @@ export function RyvvInteractiveMap({
           </Marker>
         ) : null}
 
-        {/* Double-Layered Electric Velocity Route Corridor */}
-        {dropoff ? (
+        {/* Double-Layered Electric Velocity Road-Snapped Route Corridor */}
+        {polylineCoords.length >= 2 ? (
           <>
             <Polyline
-              coordinates={[
-                { latitude: pickup.lat, longitude: pickup.lng },
-                { latitude: dropoff.lat, longitude: dropoff.lng }
-              ]}
+              coordinates={polylineCoords}
               strokeColor="rgba(24, 160, 251, 0.28)"
               strokeWidth={10}
+              lineCap="round"
+              lineJoin="round"
             />
             <Polyline
-              coordinates={[
-                { latitude: pickup.lat, longitude: pickup.lng },
-                { latitude: dropoff.lat, longitude: dropoff.lng }
-              ]}
+              coordinates={polylineCoords}
               strokeColor={theme.brand.velocitySky}
-              strokeWidth={4}
+              strokeWidth={4.5}
+              lineCap="round"
+              lineJoin="round"
             />
           </>
         ) : null}

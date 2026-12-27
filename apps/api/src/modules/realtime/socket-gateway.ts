@@ -1,11 +1,23 @@
 import type { Server as HttpServer } from "node:http";
 import { createAdapter } from "@socket.io/redis-adapter";
-import { and, driverProfiles, eq, trips, vehicles, type RyvvDatabase } from "@ryvv/db";
+import {
+  and,
+  driverProfiles,
+  eq,
+  inArray,
+  tripMessages,
+  trips,
+  users,
+  vehicles,
+  type RyvvDatabase
+} from "@ryvv/db";
 import {
   driverLocationPingSchema,
+  haversineDistanceMeters,
   type ClientToServerEvents,
   type DriverLocationBroadcastPayload,
   type ServerToClientEvents,
+  type TripChatMessagePayload,
   type TripOfferPayload,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
@@ -34,6 +46,12 @@ export interface RealtimeGateway {
   emitTripOfferReceived: (riderId: string, payload: TripOfferPayload) => void;
   emitTripOfferExpired: (riderId: string, tripId: string, offerId: string) => void;
   emitDriverLocation: (payload: DriverLocationBroadcastPayload) => void;
+  emitTripChatMessage: (
+    tripId: string,
+    riderId: string,
+    driverUserId: string | null,
+    payload: TripChatMessagePayload
+  ) => void;
   close: () => Promise<void>;
 }
 
@@ -120,6 +138,80 @@ export function createRealtimeGateway(params: {
       }
     });
 
+    // Real-time in-trip masked chat between matched Rider and Driver
+    socket.on("trip:chat:send", async ({ tripId, body }) => {
+      const cleanBody = typeof body === "string" ? body.trim().slice(0, 500) : "";
+      if (!tripId || !cleanBody) return;
+
+      const [trip] = await params.db
+        .select({
+          id: trips.id,
+          riderId: trips.riderId,
+          driverId: trips.driverId
+        })
+        .from(trips)
+        .where(eq(trips.id, tripId))
+        .limit(1);
+
+      if (!trip) return;
+
+      let driverUserId: string | null = null;
+      if (trip.driverId) {
+        const [drv] = await params.db
+          .select({ userId: driverProfiles.userId })
+          .from(driverProfiles)
+          .where(eq(driverProfiles.id, trip.driverId))
+          .limit(1);
+        driverUserId = drv?.userId ?? null;
+      }
+
+      const isParticipant =
+        authUser.sub === trip.riderId ||
+        (driverUserId && authUser.sub === driverUserId) ||
+        authUser.role === "ADMIN" ||
+        authUser.role === "OPS";
+
+      if (!isParticipant) {
+        socket.emit("system:error", {
+          code: "FORBIDDEN",
+          message: "Not authorized to message in this trip."
+        });
+        return;
+      }
+
+      const [sender] = await params.db
+        .select({ fullName: users.fullName })
+        .from(users)
+        .where(eq(users.id, authUser.sub))
+        .limit(1);
+
+      const [saved] = await params.db
+        .insert(tripMessages)
+        .values({
+          tripId: trip.id,
+          senderUserId: authUser.sub,
+          senderRole: authUser.role,
+          body: cleanBody
+        })
+        .returning();
+
+      const chatPayload: TripChatMessagePayload = {
+        id: saved!.id,
+        tripId: trip.id,
+        senderUserId: authUser.sub,
+        senderRole: authUser.role === "FINANCE" ? "ADMIN" : authUser.role,
+        senderName:
+          sender?.fullName ?? (authUser.role === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+        body: saved!.body,
+        createdAtIso: saved!.createdAt.toISOString()
+      };
+
+      io.to(`trip:${trip.id}`).to(`user:${trip.riderId}`).emit("trip:chat:message", chatPayload);
+      if (driverUserId) {
+        io.to(`user:${driverUserId}`).emit("trip:chat:message", chatPayload);
+      }
+    });
+
     socket.on("driver:location:ping", async (rawPayload) => {
       if (!driverId) return;
       const parsed = driverLocationPingSchema.safeParse(rawPayload);
@@ -167,19 +259,42 @@ export function createRealtimeGateway(params: {
         return;
       }
 
-      // If driver has an active trip, forward live location directly to the trip room
+      // Forward live driver GPS + computed ETA during pickup approach AND active trip
       const [activeTrip] = await params.db
-        .select({ id: trips.id })
+        .select({
+          id: trips.id,
+          status: trips.status,
+          pickupLat: trips.pickupLat,
+          pickupLng: trips.pickupLng,
+          dropoffLat: trips.dropoffLat,
+          dropoffLng: trips.dropoffLng
+        })
         .from(trips)
-        .where(and(eq(trips.driverId, driverId), eq(trips.status, "IN_PROGRESS")))
+        .where(
+          and(
+            eq(trips.driverId, driverId),
+            inArray(trips.status, ["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"])
+          )
+        )
         .limit(1);
 
       if (activeTrip) {
+        const target =
+          activeTrip.status === "IN_PROGRESS"
+            ? { lat: activeTrip.dropoffLat, lng: activeTrip.dropoffLng }
+            : { lat: activeTrip.pickupLat, lng: activeTrip.pickupLng };
+        const distM = haversineDistanceMeters(
+          { lat: parsed.data.lat, lng: parsed.data.lng },
+          target
+        );
+        const etaSeconds = Math.max(60, Math.round((distM * 1.25) / 6.67));
+
         io.to(`trip:${activeTrip.id}`).emit("trip:driver:location", {
           tripId: activeTrip.id,
           driverId,
           location: { lat: parsed.data.lat, lng: parsed.data.lng },
           heading: parsed.data.heading,
+          etaSeconds,
           timestampMs: parsed.data.timestampMs
         });
       }
@@ -205,6 +320,12 @@ export function createRealtimeGateway(params: {
     },
     emitDriverLocation(payload) {
       io.to(`trip:${payload.tripId}`).emit("trip:driver:location", payload);
+    },
+    emitTripChatMessage(tripId, riderId, driverUserId, payload) {
+      io.to(`trip:${tripId}`).to(`user:${riderId}`).emit("trip:chat:message", payload);
+      if (driverUserId) {
+        io.to(`user:${driverUserId}`).emit("trip:chat:message", payload);
+      }
     },
     async close() {
       await new Promise<void>((resolve) => io.close(() => resolve()));

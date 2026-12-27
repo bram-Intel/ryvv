@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   ExternalLink,
   KeyRound,
+  MessageSquare,
   Power,
   RefreshCw,
   X
@@ -47,6 +48,7 @@ import {
   RyvvSkeleton,
   RyvvSosBeaconIcon,
   RyvvSteeringIcon,
+  RyvvTripChatModal,
   useRyvvAuth,
   useRyvvTheme,
   type DriverMeResponse,
@@ -87,6 +89,8 @@ export default function DriverDispatchScreen() {
 
   const [incomingRequests, setIncomingRequests] = useState<IncomingTripRequest[]>([]);
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
+  const [activeRoutePoints, setActiveRoutePoints] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [chatOpen, setChatOpen] = useState(false);
   const [pickupPinInput, setPickupPinInput] = useState("");
   const [sheetHeight, setSheetHeight] = useState(290);
   const [busy, setBusy] = useState(false);
@@ -115,6 +119,7 @@ export default function DriverDispatchScreen() {
     try {
       const active = await api.getActiveTrip();
       setActiveTrip(active.activeTrip);
+      setActiveRoutePoints(active.routePoints ?? []);
       if (active.activeTrip) {
         socket.joinTripRoom(active.activeTrip.id);
       }
@@ -424,6 +429,7 @@ export default function DriverDispatchScreen() {
         <RyvvInteractiveMap
           bottomOverlayInset={sheetHeight}
           showPickupCallout={Boolean(activeTrip)}
+          routeCoordinates={activeTrip && activeRoutePoints.length >= 2 ? activeRoutePoints : undefined}
           pickup={
             activeTrip
               ? {
@@ -636,23 +642,38 @@ export default function DriverDispatchScreen() {
                   </Text>
                 </View>
 
-                <RyvvPressableScale
-                  haptic="light"
-                  onPress={handleSos}
-                  accessibilityLabel="Trigger Emergency SOS"
-                  style={[
-                    styles.sosPill,
-                    {
-                      backgroundColor: isDark ? "#2A1219" : "#FEF2F2",
-                      borderColor: isDark ? "rgba(248, 113, 113, 0.48)" : "#FCA5A5"
-                    }
-                  ]}
-                >
-                  <View style={styles.sosIconCircle}>
-                    <RyvvSosBeaconIcon size={16} color="#FFFFFF" />
-                  </View>
-                  <Text style={[styles.sosText, { color: theme.semantic.dangerText }]}>SOS</Text>
-                </RyvvPressableScale>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                  <RyvvPressableScale
+                    scaleTo={0.9}
+                    onPress={() => setChatOpen(true)}
+                    accessibilityLabel="Chat with rider"
+                    style={[
+                      styles.sosPill,
+                      { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                    ]}
+                  >
+                    <MessageSquare size={16} color={theme.text.brandAccent} />
+                    <Text style={[styles.sosText, { color: theme.text.brandAccent }]}>Chat</Text>
+                  </RyvvPressableScale>
+
+                  <RyvvPressableScale
+                    haptic="light"
+                    onPress={handleSos}
+                    accessibilityLabel="Trigger Emergency SOS"
+                    style={[
+                      styles.sosPill,
+                      {
+                        backgroundColor: isDark ? "#2A1219" : "#FEF2F2",
+                        borderColor: isDark ? "rgba(248, 113, 113, 0.48)" : "#FCA5A5"
+                      }
+                    ]}
+                  >
+                    <View style={styles.sosIconCircle}>
+                      <RyvvSosBeaconIcon size={16} color="#FFFFFF" />
+                    </View>
+                    <Text style={[styles.sosText, { color: theme.semantic.dangerText }]}>SOS</Text>
+                  </RyvvPressableScale>
+                </View>
               </View>
 
               {/* 1-Tap Turn-by-Turn Navigation Launcher ($0 SDK Cost) */}
@@ -936,6 +957,14 @@ export default function DriverDispatchScreen() {
           )}
         </ScrollView>
       </RyvvSheetEntrance>
+
+      <RyvvTripChatModal
+        visible={chatOpen}
+        tripId={activeTrip?.id ?? null}
+        counterpartyName="RYVV Rider"
+        role="DRIVER"
+        onClose={() => setChatOpen(false)}
+      />
 
       <BackgroundLocationDisclosure
         visible={showDisclosure}

@@ -8,6 +8,7 @@ import type {
   OtpChannel,
   PricingMode,
   ResolvedTripPricingMode,
+  TripChatMessagePayload,
   TripStatus,
   UserRole
 } from "@ryvv/shared";
@@ -88,6 +89,9 @@ export interface TripEstimateResponse {
   route: {
     distanceMeters: number;
     durationSeconds: number;
+    polyline?: string | null;
+    points?: GeoPoint[];
+    source?: "osrm" | "cache" | "fallback";
   };
   estimates: CategoryFareEstimate[];
 }
@@ -133,10 +137,27 @@ export interface TripOfferRecord {
   expiresAt: string;
 }
 
+export interface AssignedDriverSummary {
+  driverId: string;
+  fullName: string;
+  phoneE164: string | null;
+  ratingAvg: number;
+  completedTripsCount: number;
+  vehicle: {
+    make: string;
+    model: string;
+    year: number;
+    color: string;
+    plateNumber: string;
+  } | null;
+}
+
 export interface ActiveTripResponse {
   activeTrip: TripRecord | null;
   offers: TripOfferRecord[];
   driverLocation: { lat: number; lng: number; heading?: number } | null;
+  assignedDriver?: AssignedDriverSummary | null;
+  routePoints?: GeoPoint[];
 }
 
 export interface DriverKycChecklistItem {
@@ -536,6 +557,27 @@ export class RyvvMobileApiClient {
       method: "POST",
       body: payload
     });
+  }
+
+  getTripMessages(tripId: string) {
+    return this.request<{ messages: TripChatMessagePayload[] }>(`/v1/trips/${tripId}/messages`);
+  }
+
+  sendTripMessage(tripId: string, body: string) {
+    return this.request<{ message: TripChatMessagePayload }>(`/v1/trips/${tripId}/messages`, {
+      method: "POST",
+      body: { body }
+    });
+  }
+
+  rateTrip(tripId: string, payload: { stars: number; tags?: string[]; comment?: string }) {
+    return this.request<{ rating: { id: string; stars: number }; updatedDriverRatingAvg: number | null }>(
+      `/v1/trips/${tripId}/rate`,
+      {
+        method: "POST",
+        body: payload
+      }
+    );
   }
 
   // ---- Driver Onboarding, KYC & GPS ----
