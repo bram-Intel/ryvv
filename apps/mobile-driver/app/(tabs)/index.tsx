@@ -1,24 +1,28 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Alert,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  type LayoutChangeEvent
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
+import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   KeyRound,
   Power,
   RefreshCw,
-  ShieldAlert
+  X
 } from "lucide-react-native";
 import {
   formatCommissionPercent,
@@ -27,13 +31,22 @@ import {
   type ResolvedTripPricingMode,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
-import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   RyvvApiError,
   RyvvBadge,
   RyvvButton,
-  RyvvCard,
+  RyvvFadeSlide,
+  RyvvIconBadge,
   RyvvInteractiveMap,
+  RyvvMapSonarOverlay,
+  RyvvNavArrowIcon,
+  RyvvPressableScale,
+  RyvvPulseBeacon,
+  RyvvScanBar,
+  RyvvSheetEntrance,
+  RyvvSkeleton,
+  RyvvSosBeaconIcon,
+  RyvvSteeringIcon,
   useRyvvAuth,
   useRyvvTheme,
   type DriverMeResponse,
@@ -41,6 +54,7 @@ import {
 } from "@ryvv/mobile-core";
 import { BackgroundLocationDisclosure } from "../../src/components/BackgroundLocationDisclosure";
 import {
+  setDriverTrackingCadence,
   startDriverBackgroundTracking,
   stopDriverBackgroundTracking
 } from "../../src/tasks/background-location";
@@ -61,11 +75,12 @@ interface IncomingTripRequest {
 const COUNTER_DELTAS_KOBO = [0, 30_000, 50_000, 100_000] as const;
 
 export default function DriverDispatchScreen() {
-  const { theme } = useRyvvTheme();
+  const { theme, isDark } = useRyvvTheme();
   const { api, socket, socketConnected } = useRyvvAuth();
   const router = useRouter();
 
   const [profile, setProfile] = useState<DriverMeResponse | null>(null);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [isOnline, setIsOnline] = useState(false);
   const [showDisclosure, setShowDisclosure] = useState(false);
@@ -73,8 +88,16 @@ export default function DriverDispatchScreen() {
   const [incomingRequests, setIncomingRequests] = useState<IncomingTripRequest[]>([]);
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
   const [pickupPinInput, setPickupPinInput] = useState("");
+  const [sheetHeight, setSheetHeight] = useState(290);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: "info" | "err"; text: string } | null>(null);
+
+  const handleSheetLayout = (event: LayoutChangeEvent) => {
+    const nextH = Math.round(event.nativeEvent.layout.height);
+    if (nextH > 120 && Math.abs(nextH - sheetHeight) > 8) {
+      setSheetHeight(nextH);
+    }
+  };
 
   const loadDriverState = useCallback(async () => {
     try {
@@ -97,6 +120,8 @@ export default function DriverDispatchScreen() {
       }
     } catch {
       // ignore offline
+    } finally {
+      setLoadingInitial(false);
     }
   }, [api, socket]);
 
@@ -104,12 +129,32 @@ export default function DriverDispatchScreen() {
     void loadDriverState();
   }, [loadDriverState, socketConnected]);
 
-  // Real-time Socket.IO incoming trip requests & trip state transitions
+  useFocusEffect(
+    useCallback(() => {
+      void loadDriverState();
+    }, [loadDriverState])
+  );
+
+  // Adaptive battery-aware GPS cadence: High 4s during active trips, Balanced 10s when waiting
+  useEffect(() => {
+    if (!isOnline) return;
+    void setDriverTrackingCadence(activeTrip ? "ACTIVE_TRIP" : "IDLE");
+  }, [activeTrip, isOnline]);
+
+  // Real-time Socket.IO incoming trip requests (with tactile alert burst) & trip transitions
   useEffect(() => {
     const raw = socket.raw;
     if (!raw) return;
 
     const onTripRequest = (payload: IncomingTripRequest) => {
+      if (Platform.OS !== "web") {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+          () => undefined
+        );
+        setTimeout(() => {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => undefined);
+        }, 220);
+      }
       setIncomingRequests((prev) => {
         const filtered = prev.filter((r) => r.tripId !== payload.tripId);
         return [payload, ...filtered];
@@ -148,18 +193,30 @@ export default function DriverDispatchScreen() {
     };
   }, [socket, socketConnected, loadDriverState]);
 
+  /** 1-tap native Google Maps / Apple Maps turn-by-turn navigation ($0 SDK fee) */
+  const launchTurnByTurn = (lat: number, lng: number, label: string) => {
+    const encodedLabel = encodeURIComponent(label);
+    const url =
+      Platform.OS === "ios"
+        ? `http://maps.apple.com/?daddr=${lat},${lng}&dirflg=d&q=${encodedLabel}`
+        : `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving`;
+    void Linking.openURL(url).catch(() => {
+      setBanner({ kind: "err", text: "Could not open maps app on this device." });
+    });
+  };
+
   const executeGoOnline = async () => {
     setShowDisclosure(false);
     setBusy(true);
     setBanner(null);
     try {
-      let coords = { lat: 6.4478, lng: 3.4723 }; // Default Lekki anchor if simulator/web
+      let coords = { lat: 6.4478, lng: 3.4723 }; // Lekki Phase 1 anchor fallback
       if (Platform.OS !== "web") {
-        const trackingStarted = await startDriverBackgroundTracking();
+        const trackingStarted = await startDriverBackgroundTracking("IDLE");
         if (!trackingStarted) {
           setBanner({
             kind: "err",
-            text: "Background location permission is required to receive nearby trip requests."
+            text: "Background location permission is required to receive nearby Lagos trip requests."
           });
           return;
         }
@@ -175,7 +232,7 @@ export default function DriverDispatchScreen() {
       setIsOnline(true);
       setBanner({
         kind: "info",
-        text: "You are ONLINE. Listening for nearby Lagos & Abuja trip requests."
+        text: "You are ONLINE. Listening for nearby Lagos trip requests."
       });
     } catch (err) {
       await stopDriverBackgroundTracking();
@@ -203,7 +260,7 @@ export default function DriverDispatchScreen() {
       await stopDriverBackgroundTracking();
       setIsOnline(false);
       setIncomingRequests([]);
-      setBanner({ kind: "info", text: "You are OFFLINE. Background location tracking stopped." });
+      setBanner({ kind: "info", text: "You are OFFLINE. Background location stopped." });
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
     } finally {
@@ -220,7 +277,7 @@ export default function DriverDispatchScreen() {
       setIncomingRequests((prev) => prev.filter((r) => r.tripId !== req.tripId));
       setBanner({
         kind: "info",
-        text: `Sent offer of ${formatNgnFromKobo(offeredFareKobo)} to rider. Waiting for acceptance.`
+        text: `Sent offer of ${formatNgnFromKobo(offeredFareKobo)} to rider.`
       });
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
@@ -237,7 +294,7 @@ export default function DriverDispatchScreen() {
       setIncomingRequests((prev) => prev.filter((r) => r.tripId !== req.tripId));
       setActiveTrip(res.trip);
       socket.joinTripRoom(res.trip.id);
-      setBanner({ kind: "info", text: "Trip accepted! Navigate to pickup point." });
+      setBanner({ kind: "info", text: "Trip accepted! Tap Navigate to head to pickup." });
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
     } finally {
@@ -251,7 +308,7 @@ export default function DriverDispatchScreen() {
     try {
       const res = await api.markDriverArrived(activeTrip.id);
       setActiveTrip(res.trip);
-      setBanner({ kind: "info", text: "Rider notified of arrival. Ask for their 4-digit PIN." });
+      setBanner({ kind: "info", text: "Rider notified of arrival. Request their 4-digit PIN." });
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
     } finally {
@@ -266,7 +323,7 @@ export default function DriverDispatchScreen() {
       const res = await api.startTrip(activeTrip.id, pickupPinInput.trim() || undefined);
       setActiveTrip(res.trip);
       setPickupPinInput("");
-      setBanner({ kind: "info", text: "Trip started! Drive safely to destination." });
+      setBanner({ kind: "info", text: "Trip in progress! Tap Navigate for destination directions." });
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
     } finally {
@@ -317,7 +374,7 @@ export default function DriverDispatchScreen() {
         });
         setBanner({
           kind: "err",
-          text: `EMERGENCY SOS SENT (Incident #${res.incident.id.slice(0, 8)}). Safety Ops alerted.`
+          text: `EMERGENCY SOS SENT (Ref #${res.incident.id.slice(0, 8)}). Safety Ops alerted.`
         });
       } catch (err) {
         setBanner({ kind: "err", text: (err as Error).message });
@@ -344,146 +401,525 @@ export default function DriverDispatchScreen() {
           ? "danger"
           : "warning";
 
+  const activeNavTarget = activeTrip
+    ? activeTrip.status === "IN_PROGRESS"
+      ? {
+          label: activeTrip.dropoffAddress,
+          lat: activeTrip.dropoffLat,
+          lng: activeTrip.dropoffLng,
+          cta: "Navigate to Dropoff"
+        }
+      : {
+          label: activeTrip.pickupAddress,
+          lat: activeTrip.pickupLat,
+          lng: activeTrip.pickupLng,
+          cta: "Navigate to Pickup"
+        }
+    : null;
+
   return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Top Status Header */}
-        <View style={styles.topRow}>
-          <View>
-            <Text style={[styles.title, { color: theme.text.primary }]}>RYVV Driver</Text>
-            <Text style={[styles.sub, { color: theme.text.muted }]}>
-              {profile?.zone?.name ?? "Lagos Launch Partner"}
-            </Text>
-          </View>
-
-          <View style={styles.topActions}>
-            <View
-              style={[
-                styles.statusDotPill,
-                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-              ]}
-            >
-              <View
-                style={[
-                  styles.statusDot,
-                  {
-                    backgroundColor: isOnline
-                      ? theme.semantic.successText
-                      : theme.text.muted
+    <View style={[styles.root, { backgroundColor: theme.bg.canvas }]}>
+      {/* Full-Bleed Edge-to-Edge Midnight Runway Cockpit Map */}
+      <View style={StyleSheet.absoluteFill}>
+        <RyvvInteractiveMap
+          bottomOverlayInset={sheetHeight}
+          showPickupCallout={Boolean(activeTrip)}
+          pickup={
+            activeTrip
+              ? {
+                  name: activeTrip.pickupAddress,
+                  address: activeTrip.pickupAddress,
+                  lat: activeTrip.pickupLat,
+                  lng: activeTrip.pickupLng
+                }
+              : {
+                  name: profile?.zone?.name ?? "Lagos Corridor",
+                  address: profile?.zone?.name ?? "Lagos Metropolitan",
+                  lat: 6.4478,
+                  lng: 3.4723
+                }
+          }
+          dropoff={
+            activeTrip
+              ? {
+                  name: activeTrip.dropoffAddress,
+                  address: activeTrip.dropoffAddress,
+                  lat: activeTrip.dropoffLat,
+                  lng: activeTrip.dropoffLng
+                }
+              : incomingRequests[0]
+                ? {
+                    name: incomingRequests[0].dropoffAddress,
+                    address: incomingRequests[0].dropoffAddress,
+                    lat: incomingRequests[0].dropoff.lat,
+                    lng: incomingRequests[0].dropoff.lng
                   }
-                ]}
-              />
-              <Text style={[styles.statusDotLabel, { color: theme.text.primary }]}>
-                {isOnline ? "Online" : "Offline"}
-              </Text>
-            </View>
-            <Pressable
-              onPress={() => void loadDriverState()}
-              accessibilityLabel="Refresh dispatch state"
-              style={[
-                styles.iconBtn,
-                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-              ]}
-            >
-              <RefreshCw size={16} color={theme.text.secondary} />
-            </Pressable>
-          </View>
-        </View>
+                : null
+          }
+        />
+      </View>
 
-        {banner ? (
+      {/* Luminous Concentric Radar Sonar When Online & Scanning Lagos */}
+      {isOnline && !activeTrip && incomingRequests.length === 0 ? (
+        <RyvvMapSonarOverlay bottomInset={sheetHeight} color={theme.brand.velocitySky} />
+      ) : null}
+
+      {/* Floating Frosted Driver Status HUD Over Map */}
+      <SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.hudWrap}>
+        <View style={styles.hudBar}>
           <View
             style={[
-              styles.banner,
+              styles.hudPill,
               {
-                backgroundColor:
-                  banner.kind === "err" ? theme.semantic.dangerBg : theme.bg.subtleTint,
-                borderColor:
-                  banner.kind === "err" ? theme.semantic.dangerBorder : theme.border.brand
+                backgroundColor: isDark ? "rgba(10, 18, 36, 0.92)" : "rgba(255, 255, 255, 0.95)",
+                borderColor: isOnline ? theme.border.brand : theme.border.subtle
               }
             ]}
           >
-            <Text
+            {isOnline ? (
+              <RyvvPulseBeacon color={theme.semantic.successText} size={8} ringScale={2.6} />
+            ) : (
+              <View style={[styles.offlineDot, { backgroundColor: theme.text.muted }]} />
+            )}
+            <View>
+              <Text style={[styles.hudTitle, { color: theme.text.primary }]}>
+                {isOnline ? "Online · Lagos" : "Offline"}
+              </Text>
+              <Text style={[styles.hudSub, { color: theme.text.muted }]}>
+                {activeTrip
+                  ? "GPS High (4s)"
+                  : isOnline
+                    ? "GPS Smart (10s)"
+                    : "RYVV Driver"}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.hudRight}>
+            {profile ? (
+              <View
+                style={[
+                  styles.ratingPill,
+                  {
+                    backgroundColor: isDark
+                      ? "rgba(10, 18, 36, 0.92)"
+                      : "rgba(255, 255, 255, 0.95)",
+                    borderColor: theme.border.subtle
+                  }
+                ]}
+              >
+                <Text style={[styles.ratingText, { color: theme.text.primary }]}>
+                  ★ {Number(profile.driver.ratingAvg ?? 5).toFixed(2)}
+                </Text>
+              </View>
+            ) : null}
+
+            <RyvvPressableScale
+              scaleTo={0.9}
+              onPress={() => void loadDriverState()}
+              accessibilityLabel="Refresh cockpit"
               style={[
-                styles.bannerText,
+                styles.hudIconBtn,
                 {
-                  color:
-                    banner.kind === "err" ? theme.semantic.dangerText : theme.text.brandAccent
+                  backgroundColor: isDark
+                    ? "rgba(10, 18, 36, 0.92)"
+                    : "rgba(255, 255, 255, 0.95)",
+                  borderColor: theme.border.subtle
                 }
               ]}
             >
-              {banner.text}
-            </Text>
+              <RefreshCw size={16} color={theme.text.primary} />
+            </RyvvPressableScale>
           </View>
-        ) : null}
+        </View>
+      </SafeAreaView>
 
-        {/* Onboarding Gate if Driver hasn't registered vehicle yet */}
-        {needsOnboarding ? (
-          <RyvvCard elevated brandBorder style={styles.gateCard}>
-            <AlertTriangle size={24} color={theme.semantic.warningText} />
-            <Text style={[styles.gateTitle, { color: theme.text.primary }]}>
-              Complete Vehicle & State KYC Onboarding
-            </Text>
-            <Text style={[styles.gateBody, { color: theme.text.secondary }]}>
-              Register your car and upload mandatory Lagos (7 docs) or Abuja (5 docs) compliance
-              documents to start accepting rides.
-            </Text>
-            <RyvvButton label="Start Driver Onboarding" onPress={() => router.push("/(tabs)/kyc")} />
-          </RyvvCard>
-        ) : (
-          <>
-            {/* Live Interactive Map Cockpit */}
-            <View style={styles.mapFrame}>
-              <RyvvInteractiveMap
-                height={210}
-                showPickupCallout={Boolean(activeTrip)}
-                pickup={
-                  activeTrip
-                    ? {
-                        name: activeTrip.pickupAddress,
-                        address: activeTrip.pickupAddress,
-                        lat: activeTrip.pickupLat,
-                        lng: activeTrip.pickupLng
-                      }
-                    : {
-                        name: profile?.zone?.name ?? "Lagos Corridor",
-                        address: profile?.zone?.name ?? "Lagos Metropolitan",
-                        lat: 6.4478,
-                        lng: 3.4723
-                      }
+      {/* Floating Sculpted Bottom Driver Cockpit Sheet */}
+      <RyvvSheetEntrance
+        delay={110}
+        onLayout={handleSheetLayout}
+        style={[
+          styles.sheet,
+          {
+            backgroundColor: theme.bg.surfaceElevated,
+            borderColor: theme.border.subtle
+          }
+        ]}
+      >
+        <View style={styles.handleRow}>
+          <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
+        </View>
+
+        <ScrollView
+          contentContainerStyle={styles.sheetScroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          {banner ? (
+            <View
+              style={[
+                styles.banner,
+                {
+                  backgroundColor:
+                    banner.kind === "err" ? theme.semantic.dangerBg : theme.bg.subtleTint,
+                  borderColor:
+                    banner.kind === "err" ? theme.semantic.dangerBorder : theme.border.brand
                 }
-                dropoff={
-                  activeTrip
-                    ? {
-                        name: activeTrip.dropoffAddress,
-                        address: activeTrip.dropoffAddress,
-                        lat: activeTrip.dropoffLat,
-                        lng: activeTrip.dropoffLng
-                      }
-                    : null
-                }
-              />
+              ]}
+            >
+              <Text
+                style={[
+                  styles.bannerText,
+                  {
+                    color:
+                      banner.kind === "err" ? theme.semantic.dangerText : theme.text.brandAccent
+                  }
+                ]}
+              >
+                {banner.text}
+              </Text>
+              <Pressable onPress={() => setBanner(null)} hitSlop={10} accessibilityLabel="Dismiss">
+                <X size={15} color={theme.text.muted} />
+              </Pressable>
             </View>
+          ) : null}
 
-            {/* Big Online / Offline Dispatch Card */}
-            <RyvvCard elevated brandBorder={isOnline} style={styles.onlineCard}>
-              <View style={styles.onlineHeader}>
-                <View style={{ gap: 4 }}>
-                  <RyvvBadge
-                    label={profile?.driver.status ?? "PENDING_KYC"}
-                    tone={statusTone}
-                  />
-                  <Text style={[styles.onlineState, { color: theme.text.primary }]}>
-                    {isOnline ? "Online & Accepting Trips" : "You Are Offline"}
+          {/* Initial Shimmer Skeleton */}
+          {loadingInitial ? (
+            <View style={{ gap: 12 }}>
+              <RyvvSkeleton width="55%" height={18} borderRadius={8} />
+              <RyvvSkeleton width="100%" height={52} borderRadius={26} />
+            </View>
+          ) : needsOnboarding ? (
+            <RyvvFadeSlide distance={12} style={styles.gateBox}>
+              <View style={styles.gateHeader}>
+                <RyvvIconBadge tone="brand" size={44}>
+                  <RyvvSteeringIcon size={22} color={theme.brand.velocitySky} />
+                </RyvvIconBadge>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.gateTitle, { color: theme.text.primary }]}>
+                    Complete Lagos Vehicle &amp; KYC
+                  </Text>
+                  <Text style={[styles.gateBody, { color: theme.text.muted }]}>
+                    Register your vehicle (≥1300cc) and upload your 7 Lagos documents to go online.
                   </Text>
                 </View>
-                <Text style={[styles.ratingText, { color: theme.text.secondary }]}>
-                  ★ {Number(profile?.driver.ratingAvg ?? 5).toFixed(2)}
-                </Text>
               </View>
+              <RyvvButton
+                label="Start Driver Onboarding"
+                onPress={() => router.push("/(tabs)/kyc")}
+              />
+            </RyvvFadeSlide>
+          ) : activeTrip ? (
+            /* ACTIVE TRIP DRIVER COMMAND CENTER */
+            <RyvvFadeSlide key={`trip-${activeTrip.status}`} distance={14} style={styles.activeBox}>
+              <View style={styles.tripTopRow}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={styles.liveLabelRow}>
+                    <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.4} />
+                    <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
+                      {activeTrip.status === "ACCEPTED"
+                        ? "HEAD TO PICKUP"
+                        : activeTrip.status === "DRIVER_ARRIVED"
+                          ? "AT PICKUP · VERIFY PIN"
+                          : "TRIP IN PROGRESS"}
+                    </Text>
+                  </View>
+                  <Text style={[styles.tripDest, { color: theme.text.primary }]} numberOfLines={1}>
+                    {activeTrip.status === "IN_PROGRESS"
+                      ? activeTrip.dropoffAddress
+                      : activeTrip.pickupAddress}
+                  </Text>
+                  <Text style={[styles.tripSub, { color: theme.text.muted }]} numberOfLines={1}>
+                    {activeTrip.paymentMethod === "CARD" ? "Paystack Digital" : "Cash / Transfer"} ·{" "}
+                    {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
+                  </Text>
+                </View>
+
+                <RyvvPressableScale
+                  haptic="light"
+                  onPress={handleSos}
+                  accessibilityLabel="Trigger Emergency SOS"
+                  style={[
+                    styles.sosPill,
+                    {
+                      backgroundColor: isDark ? "#2A1219" : "#FEF2F2",
+                      borderColor: isDark ? "rgba(248, 113, 113, 0.48)" : "#FCA5A5"
+                    }
+                  ]}
+                >
+                  <View style={styles.sosIconCircle}>
+                    <RyvvSosBeaconIcon size={16} color="#FFFFFF" />
+                  </View>
+                  <Text style={[styles.sosText, { color: theme.semantic.dangerText }]}>SOS</Text>
+                </RyvvPressableScale>
+              </View>
+
+              {/* 1-Tap Turn-by-Turn Navigation Launcher ($0 SDK Cost) */}
+              {activeNavTarget ? (
+                <RyvvPressableScale
+                  scaleTo={0.97}
+                  onPress={() =>
+                    launchTurnByTurn(activeNavTarget.lat, activeNavTarget.lng, activeNavTarget.label)
+                  }
+                  style={[
+                    styles.navLaunchBtn,
+                    {
+                      backgroundColor: isDark
+                        ? "rgba(24, 160, 251, 0.14)"
+                        : theme.bg.subtleTint,
+                      borderColor: theme.border.brand
+                    }
+                  ]}
+                >
+                  <RyvvIconBadge tone="brand" size={34}>
+                    <RyvvNavArrowIcon size={17} color={theme.brand.velocitySky} filled />
+                  </RyvvIconBadge>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.navLaunchTitle, { color: theme.text.primary }]}>
+                      {activeNavTarget.cta}
+                    </Text>
+                    <Text style={[styles.navLaunchSub, { color: theme.text.muted }]}>
+                      Opens turn-by-turn directions in Google Maps
+                    </Text>
+                  </View>
+                  <ExternalLink size={16} color={theme.text.brandAccent} />
+                </RyvvPressableScale>
+              ) : null}
+
+              {/* Transparent Itemized Earnings Breakdown */}
+              {activeTrip.driverNetKobo != null ? (
+                <View
+                  style={[
+                    styles.breakdownBox,
+                    { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                  ]}
+                >
+                  <View style={styles.breakdownRow}>
+                    <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                      Gross Fare
+                    </Text>
+                    <Text style={[styles.breakdownVal, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
+                    </Text>
+                  </View>
+                  <View style={styles.breakdownRow}>
+                    <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                      Commission{" "}
+                      {activeTrip.appliedCommissionBps != null
+                        ? `(${formatCommissionPercent(activeTrip.appliedCommissionBps)})`
+                        : ""}
+                    </Text>
+                    <Text style={[styles.breakdownVal, { color: theme.semantic.warningText }]}>
+                      -{formatNgnFromKobo(activeTrip.platformCommissionKobo ?? 0)}
+                    </Text>
+                  </View>
+                  <View style={styles.breakdownRow}>
+                    <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
+                      Lagos Road Levy
+                    </Text>
+                    <Text style={[styles.breakdownVal, { color: theme.text.muted }]}>
+                      -{formatNgnFromKobo(activeTrip.stateLevyKobo ?? 0)}
+                    </Text>
+                  </View>
+                  <View style={[styles.breakdownNetRow, { borderTopColor: theme.border.subtle }]}>
+                    <Text style={[styles.breakdownNetLabel, { color: theme.text.primary }]}>
+                      Your Estimated Net
+                    </Text>
+                    <Text style={[styles.breakdownNetVal, { color: theme.semantic.successText }]}>
+                      {formatNgnFromKobo(activeTrip.driverNetKobo)}
+                    </Text>
+                  </View>
+                </View>
+              ) : null}
+
+              {activeTrip.status === "ACCEPTED" ? (
+                <View style={styles.fsmStack}>
+                  <RyvvButton
+                    label="I've Arrived at Pickup"
+                    loading={busy}
+                    onPress={() => void handleArrive()}
+                    leftIcon={<CheckCircle2 size={17} color={theme.text.onBrand} />}
+                  />
+                  <RyvvButton
+                    label="Cancel & Reassign Trip"
+                    variant="ghost"
+                    disabled={busy}
+                    onPress={() => void handleCancelPreArrival()}
+                  />
+                </View>
+              ) : null}
+
+              {activeTrip.status === "DRIVER_ARRIVED" ? (
+                <View style={styles.fsmStack}>
+                  <View style={styles.pinLabelRow}>
+                    <KeyRound size={14} color={theme.brand.velocitySky} />
+                    <Text style={[styles.eyebrow, { color: theme.text.secondary }]}>
+                      ENTER RIDER&apos;S 4-DIGIT PICKUP PIN
+                    </Text>
+                  </View>
+                  <TextInput
+                    value={pickupPinInput}
+                    onChangeText={(t) => setPickupPinInput(t.replace(/\D/g, "").slice(0, 4))}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    placeholder="• • • •"
+                    placeholderTextColor={theme.text.muted}
+                    style={[
+                      styles.pinInput,
+                      {
+                        backgroundColor: theme.bg.surface,
+                        borderColor: theme.border.brand,
+                        color: theme.text.primary
+                      }
+                    ]}
+                  />
+                  <RyvvButton
+                    label="Verify PIN & Start Trip"
+                    loading={busy}
+                    disabled={pickupPinInput.length !== 4}
+                    onPress={() => void handleStartTrip()}
+                  />
+                </View>
+              ) : null}
+
+              {activeTrip.status === "IN_PROGRESS" ? (
+                <RyvvButton
+                  label={
+                    activeTrip.paymentMethod === "CASH"
+                      ? `Complete · Collect ${formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}`
+                      : "Complete Trip & Settle Earnings"
+                  }
+                  loading={busy}
+                  onPress={() => void handleCompleteTrip()}
+                />
+              ) : null}
+            </RyvvFadeSlide>
+          ) : incomingRequests.length > 0 ? (
+            /* LIVE INCOMING RIDE REQUESTS */
+            <RyvvFadeSlide distance={16} style={{ gap: 12 }}>
+              <View style={styles.reqHeadRow}>
+                <View style={styles.liveLabelRow}>
+                  <RyvvPulseBeacon color={theme.brand.velocitySky} size={8} ringScale={2.6} />
+                  <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
+                    INCOMING REQUEST ({incomingRequests.length})
+                  </Text>
+                </View>
+              </View>
+
+              {incomingRequests.map((req) => (
+                <View
+                  key={req.tripId}
+                  style={[
+                    styles.reqCard,
+                    { backgroundColor: theme.bg.surface, borderColor: theme.border.brand }
+                  ]}
+                >
+                  <View style={styles.reqTop}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.reqAddr, { color: theme.text.primary }]} numberOfLines={1}>
+                        {req.pickupAddress}
+                      </Text>
+                      <Text style={[styles.reqDrop, { color: theme.text.muted }]} numberOfLines={1}>
+                        → {req.dropoffAddress} · {(req.distanceMeters / 1000).toFixed(1)} km
+                      </Text>
+                    </View>
+                    <View style={{ alignItems: "flex-end" }}>
+                      <Text style={[styles.reqFare, { color: theme.text.primary }]}>
+                        {formatNgnFromKobo(req.proposedFareKobo)}
+                      </Text>
+                      {req.earningsBreakdown ? (
+                        <Text style={[styles.reqNet, { color: theme.semantic.successText }]}>
+                          Net {formatNgnFromKobo(req.earningsBreakdown.driverNetKobo)}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </View>
+
+                  {req.pricingMode === "FIXED" ? (
+                    <RyvvButton
+                      label={`Accept Fixed Ride · ${formatNgnFromKobo(req.proposedFareKobo)}`}
+                      loading={busy}
+                      onPress={() => void handleAcceptFixed(req)}
+                    />
+                  ) : (
+                    <View style={styles.bidRow}>
+                      {COUNTER_DELTAS_KOBO.map((delta) => (
+                        <RyvvPressableScale
+                          key={delta}
+                          containerStyle={{ flex: 1 }}
+                          scaleTo={0.94}
+                          disabled={busy}
+                          onPress={() => void handleSendOffer(req, delta)}
+                          style={[
+                            styles.bidChip,
+                            {
+                              backgroundColor:
+                                delta === 0 ? theme.brand.primary : theme.bg.canvas,
+                              borderColor:
+                                delta === 0 ? theme.brand.primary : theme.border.strong
+                            }
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.bidChipLabel,
+                              { color: delta === 0 ? "#FFFFFF" : theme.text.primary }
+                            ]}
+                          >
+                            {delta === 0 ? "Accept" : `+₦${delta / 100}`}
+                          </Text>
+                        </RyvvPressableScale>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              ))}
+            </RyvvFadeSlide>
+          ) : (
+            /* IDLE ONLINE / OFFLINE DISPATCH CONSOLE */
+            <RyvvFadeSlide key={isOnline ? "online" : "offline"} distance={12} style={{ gap: 12 }}>
+              <View style={styles.idleTop}>
+                <View style={{ flex: 1, gap: 4 }}>
+                  <View style={styles.badgeRow}>
+                    <RyvvBadge label={profile?.driver.status ?? "PENDING_KYC"} tone={statusTone} />
+                    {profile?.vehicles[0] ? (
+                      <Text style={[styles.plateMini, { color: theme.text.muted }]}>
+                        {profile.vehicles[0].plateNumber}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text style={[styles.idleHeading, { color: theme.text.primary }]}>
+                    {isOnline ? "Scanning Lagos for rides" : "Ready to drive in Lagos?"}
+                  </Text>
+                  <Text style={[styles.idleSub, { color: theme.text.muted }]}>
+                    {isOnline
+                      ? "Keep RYVV running — incoming offers alert you with haptics instantly."
+                      : "Go online to receive live bidding & fixed fare requests nearby."}
+                  </Text>
+                </View>
+              </View>
+
+              {isOnline ? (
+                <RyvvScanBar
+                  color={theme.brand.velocitySky}
+                  trackColor={theme.bg.subtleTint}
+                  height={3.5}
+                />
+              ) : null}
+
+              {profile && profile.driver.status !== "APPROVED" ? (
+                <View style={styles.warnBox}>
+                  <AlertTriangle size={16} color={theme.semantic.warningText} />
+                  <Text style={[styles.warnText, { color: theme.text.secondary }]}>
+                    Account status is {profile.driver.status}. Complete KYC approval to go online.
+                  </Text>
+                </View>
+              ) : null}
 
               {profile && profile.driver.status !== "APPROVED" ? (
                 <RyvvButton
-                  label="Check KYC Status"
+                  label="Review KYC & Vehicle"
                   variant="secondary"
                   onPress={() => router.push("/(tabs)/kyc")}
                 />
@@ -496,401 +932,194 @@ export default function DriverDispatchScreen() {
                   leftIcon={<Power size={17} color={theme.text.onBrand} />}
                 />
               )}
-            </RyvvCard>
-
-            {/* ACTIVE TRIP DRIVER FSM CONTROLS */}
-            {activeTrip ? (
-              <RyvvCard elevated brandBorder style={styles.activeTripCard}>
-
-                <View style={styles.fareRow}>
-                  <View>
-                    <Text style={[styles.eyebrow, { color: theme.text.muted }]}>
-                      AGREED FARE ({activeTrip.paymentMethod})
-                    </Text>
-                    <Text style={[styles.fareBig, { color: theme.text.primary }]}>
-                      {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
-                    </Text>
-                  </View>
-                  <RyvvButton
-                    label="SOS"
-                    variant="danger"
-                    onPress={handleSos}
-                    leftIcon={<ShieldAlert size={15} color={theme.text.onBrand} />}
-                    style={{ minWidth: 92 }}
-                  />
-                </View>
-
-                {activeTrip.driverNetKobo != null ? (
-                  <View
-                    style={[
-                      styles.breakdownBox,
-                      { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
-                    ]}
-                  >
-                    <View style={styles.breakdownRow}>
-                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
-                        Gross Fare
-                      </Text>
-                      <Text style={[styles.breakdownVal, { color: theme.text.primary }]}>
-                        {formatNgnFromKobo(
-                          activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo
-                        )}
-                      </Text>
-                    </View>
-                    <View style={styles.breakdownRow}>
-                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
-                        Platform Commission{" "}
-                        {activeTrip.appliedCommissionBps != null
-                          ? `(${formatCommissionPercent(activeTrip.appliedCommissionBps)})`
-                          : ""}
-                      </Text>
-                      <Text style={[styles.breakdownVal, { color: theme.semantic.warningText }]}>
-                        -{formatNgnFromKobo(activeTrip.platformCommissionKobo ?? 0)}
-                      </Text>
-                    </View>
-                    <View style={styles.breakdownRow}>
-                      <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
-                        State Levy &amp; Taxes
-                      </Text>
-                      <Text style={[styles.breakdownVal, { color: theme.text.muted }]}>
-                        -{formatNgnFromKobo(activeTrip.stateLevyKobo ?? 0)}
-                      </Text>
-                    </View>
-                    <View
-                      style={[
-                        styles.breakdownNetRow,
-                        { borderTopColor: theme.border.subtle }
-                      ]}
-                    >
-                      <Text style={[styles.breakdownNetLabel, { color: theme.text.primary }]}>
-                        Your Estimated Net
-                      </Text>
-                      <Text
-                        style={[styles.breakdownNetVal, { color: theme.semantic.successText }]}
-                      >
-                        {formatNgnFromKobo(activeTrip.driverNetKobo)}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-
-                {activeTrip.status === "ACCEPTED" ? (
-                  <View style={styles.fsmStack}>
-                    <RyvvButton
-                      label="I've Arrived at Pickup"
-                      loading={busy}
-                      onPress={() => void handleArrive()}
-                      leftIcon={<CheckCircle2 size={17} color={theme.text.onBrand} />}
-                    />
-                    <RyvvButton
-                      label="Cancel & Reassign Trip"
-                      variant="ghost"
-                      disabled={busy}
-                      onPress={() => void handleCancelPreArrival()}
-                    />
-                  </View>
-                ) : null}
-
-                {activeTrip.status === "DRIVER_ARRIVED" ? (
-                  <View style={styles.fsmStack}>
-                    <View style={styles.pinLabelRow}>
-                      <KeyRound size={14} color={theme.brand.primary} />
-                      <Text style={[styles.eyebrow, { color: theme.text.secondary }]}>
-                        ENTER RIDER&apos;S 4-DIGIT PICKUP PIN
-                      </Text>
-                    </View>
-                    <TextInput
-                      value={pickupPinInput}
-                      onChangeText={(t) => setPickupPinInput(t.replace(/\D/g, "").slice(0, 4))}
-                      keyboardType="number-pad"
-                      maxLength={4}
-                      placeholder="1234"
-                      placeholderTextColor={theme.text.muted}
-                      style={[
-                        styles.pinInput,
-                        {
-                          backgroundColor: theme.bg.canvas,
-                          borderColor: theme.border.strong,
-                          color: theme.text.primary
-                        }
-                      ]}
-                    />
-                    <RyvvButton
-                      label="Verify PIN & Start Trip"
-                      loading={busy}
-                      disabled={pickupPinInput.length !== 4}
-                      onPress={() => void handleStartTrip()}
-                    />
-                  </View>
-                ) : null}
-
-                {activeTrip.status === "IN_PROGRESS" ? (
-                  <RyvvButton
-                    label={
-                      activeTrip.paymentMethod === "CASH"
-                        ? `Complete Trip · Collect ${formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)} Cash`
-                        : "Complete Trip & Settle Wallet"
-                    }
-                    loading={busy}
-                    onPress={() => void handleCompleteTrip()}
-                  />
-                ) : null}
-              </RyvvCard>
-            ) : null}
-
-            {/* LIVE INCOMING TRIP REQUESTS QUEUE */}
-            {!activeTrip ? (
-              <View style={styles.queueSection}>
-                <Text style={[styles.sectionTitle, { color: theme.text.secondary }]}>
-                  Incoming Ride Requests ({incomingRequests.length})
-                </Text>
-
-                {incomingRequests.length === 0 ? (
-                  <RyvvCard style={styles.emptyQueue}>
-                    <Text style={[styles.emptyTitle, { color: theme.text.primary }]}>
-                      {isOnline ? "Scanning nearby pickup corridors..." : "Go online to receive trips"}
-                    </Text>
-                    <Text style={[styles.emptySub, { color: theme.text.muted }]}>
-                      New inDrive bidding offers and fixed-fare dispatches appear here in real time.
-                    </Text>
-                  </RyvvCard>
-                ) : (
-                  incomingRequests.map((req) => (
-                    <RyvvCard key={req.tripId} elevated brandBorder style={styles.requestCard}>
-                      <View style={styles.reqTop}>
-                        <RyvvBadge
-                          label={req.pricingMode === "BIDDING" ? "RIDER OFFER" : "FIXED FARE"}
-                          tone={req.pricingMode === "BIDDING" ? "brand" : "info"}
-                        />
-                        <Text style={[styles.reqDist, { color: theme.text.muted }]}>
-                          {(req.distanceMeters / 1000).toFixed(1)} km
-                        </Text>
-                      </View>
-
-                      <Text style={[styles.reqFare, { color: theme.text.primary }]}>
-                        {formatNgnFromKobo(req.proposedFareKobo)}
-                      </Text>
-
-                      <View style={styles.reqStops}>
-                        <Text style={[styles.stopLine, { color: theme.text.primary }]} numberOfLines={1}>
-                          From: {req.pickupAddress}
-                        </Text>
-                        <Text style={[styles.stopLine, { color: theme.text.secondary }]} numberOfLines={1}>
-                          To: {req.dropoffAddress}
-                        </Text>
-                      </View>
-
-                      {req.earningsBreakdown ? (
-                        <View
-                          style={[
-                            styles.breakdownBox,
-                            { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
-                          ]}
-                        >
-                          <View style={styles.breakdownRow}>
-                            <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
-                              Commission ({formatCommissionPercent(req.earningsBreakdown.commissionBps)}
-                              {req.earningsBreakdown.commissionSource !== "STANDARD"
-                                ? ` · ${req.earningsBreakdown.commissionSource}`
-                                : ""}
-                              )
-                            </Text>
-                            <Text
-                              style={[styles.breakdownVal, { color: theme.semantic.warningText }]}
-                            >
-                              -{formatNgnFromKobo(req.earningsBreakdown.platformCommissionKobo)}
-                            </Text>
-                          </View>
-                          <View style={styles.breakdownRow}>
-                            <Text style={[styles.breakdownLabel, { color: theme.text.secondary }]}>
-                              State Levy / Taxes
-                            </Text>
-                            <Text style={[styles.breakdownVal, { color: theme.text.muted }]}>
-                              -{formatNgnFromKobo(req.earningsBreakdown.stateLevyKobo)}
-                            </Text>
-                          </View>
-                          <View
-                            style={[
-                              styles.breakdownNetRow,
-                              { borderTopColor: theme.border.subtle }
-                            ]}
-                          >
-                            <Text style={[styles.breakdownNetLabel, { color: theme.text.primary }]}>
-                              Estimated Net Earnings
-                            </Text>
-                            <Text
-                              style={[
-                                styles.breakdownNetVal,
-                                { color: theme.semantic.successText }
-                              ]}
-                            >
-                              {formatNgnFromKobo(req.earningsBreakdown.driverNetKobo)}
-                            </Text>
-                          </View>
-                        </View>
-                      ) : null}
-
-                      {req.pricingMode === "BIDDING" ? (
-                        <View style={styles.counterBlock}>
-                          <RyvvButton
-                            label={`Accept ${formatNgnFromKobo(req.proposedFareKobo)}`}
-                            loading={busy}
-                            onPress={() => void handleSendOffer(req, 0)}
-                          />
-                          <View style={styles.counterChips}>
-                            {COUNTER_DELTAS_KOBO.slice(1).map((delta) => (
-                              <Pressable
-                                key={delta}
-                                disabled={busy}
-                                onPress={() => void handleSendOffer(req, delta)}
-                                style={[
-                                  styles.counterChip,
-                                  {
-                                    backgroundColor: theme.bg.canvas,
-                                    borderColor: theme.border.strong
-                                  }
-                                ]}
-                              >
-                                <Text style={[styles.counterChipText, { color: theme.text.primary }]}>
-                                  {formatNgnFromKobo(req.proposedFareKobo + delta)}
-                                </Text>
-                              </Pressable>
-                            ))}
-                          </View>
-                        </View>
-                      ) : (
-                        <RyvvButton
-                          label={`Accept Trip · ${formatNgnFromKobo(req.proposedFareKobo)}`}
-                          loading={busy}
-                          onPress={() => void handleAcceptFixed(req)}
-                        />
-                      )}
-                    </RyvvCard>
-                  ))
-                )}
-              </View>
-            ) : null}
-          </>
-        )}
-      </ScrollView>
+            </RyvvFadeSlide>
+          )}
+        </ScrollView>
+      </RyvvSheetEntrance>
 
       <BackgroundLocationDisclosure
         visible={showDisclosure}
-        onAgree={() => void executeGoOnline()}
         onDecline={() => setShowDisclosure(false)}
+        onAgree={() => void executeGoOnline()}
       />
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1 },
-  scroll: {
-    padding: 16,
-    gap: 14,
-    maxWidth: 560,
-    width: "100%",
-    alignSelf: "center"
+  root: { flex: 1 },
+  hudWrap: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    zIndex: 12,
+    paddingHorizontal: 14,
+    paddingTop: 8
   },
-  topRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10 },
-  topActions: { flexDirection: "row", alignItems: "center", gap: 8 },
-  statusDotPill: {
+  hudBar: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    borderRadius: RYVV_RADII.pill,
+    justifyContent: "space-between",
+    gap: 10
+  },
+  hudPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    borderRadius: 18,
     borderWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 8
+    paddingVertical: 8,
+    shadowColor: "#040814",
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5
   },
-  statusDot: { width: 8, height: 8, borderRadius: 4 },
-  statusDotLabel: { fontSize: 12, fontWeight: "700" },
-  mapFrame: {
-    borderRadius: RYVV_RADII.container,
-    overflow: "hidden"
+  offlineDot: { width: 8, height: 8, borderRadius: 4 },
+  hudTitle: { fontSize: 13.5, fontWeight: "800" },
+  hudSub: { fontSize: 11, fontWeight: "600" },
+  hudRight: { flexDirection: "row", alignItems: "center", gap: 8 },
+  ratingPill: {
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 9
   },
-  title: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
-  sub: { fontSize: 12, fontWeight: "500", marginTop: 2 },
-  iconBtn: {
+  ratingText: { fontSize: 13, fontWeight: "800" },
+  hudIconBtn: {
     width: 40,
     height: 40,
-    borderRadius: RYVV_RADII.input,
+    borderRadius: 14,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
+  sheet: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxHeight: "62%",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    borderTopWidth: 1,
+    shadowColor: "#040814",
+    shadowOpacity: 0.28,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: -8 },
+    elevation: 18
+  },
+  handleRow: { alignItems: "center", paddingTop: 10, paddingBottom: 4 },
+  handle: { width: 42, height: 4, borderRadius: 2 },
+  sheetScroll: {
+    paddingHorizontal: 18,
+    paddingTop: 6,
+    paddingBottom: 20,
+    gap: 12
+  },
   banner: {
-    borderRadius: RYVV_RADII.input,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderRadius: 14,
     borderWidth: 1,
     paddingHorizontal: 12,
     paddingVertical: 10
   },
-  bannerText: { fontSize: 12, fontWeight: "600", lineHeight: 17 },
-  gateCard: { borderRadius: RYVV_RADII.container, gap: 12 },
-  gateTitle: { fontSize: 18, fontWeight: "800" },
-  gateBody: { fontSize: 13, lineHeight: 19 },
-  onlineCard: { borderRadius: RYVV_RADII.container, gap: 14 },
-  onlineHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
-  onlineState: { fontSize: 19, fontWeight: "800", marginTop: 4 },
-  ratingText: { fontSize: 15, fontWeight: "800" },
-  activeTripCard: { borderRadius: RYVV_RADII.container, gap: 14 },
-  fareRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.4 },
-  fareBig: { fontSize: 26, fontWeight: "900", marginTop: 2 },
-  fsmStack: { gap: 10 },
-  pinLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
-  pinInput: {
-    minHeight: 54,
-    borderRadius: RYVV_RADII.input,
+  bannerText: { flex: 1, fontSize: 12.5, fontWeight: "700", lineHeight: 17 },
+  gateBox: { gap: 14 },
+  gateHeader: { flexDirection: "row", alignItems: "center", gap: 12 },
+  gateTitle: { fontSize: 16.5, fontWeight: "800" },
+  gateBody: { fontSize: 12.5, lineHeight: 18, marginTop: 2 },
+  activeBox: { gap: 12 },
+  tripTopRow: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  liveLabelRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 2 },
+  eyebrow: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1 },
+  tripDest: { fontSize: 17.5, fontWeight: "800", letterSpacing: -0.3 },
+  tripSub: { fontSize: 12.5, fontWeight: "600", marginTop: 2 },
+  sosPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 14,
     borderWidth: 1,
-    fontSize: 24,
-    fontWeight: "900",
-    letterSpacing: 12,
-    textAlign: "center"
+    paddingHorizontal: 10,
+    paddingVertical: 8
   },
-  queueSection: { gap: 10 },
-  sectionTitle: { fontSize: 12, fontWeight: "800", letterSpacing: 0.4 },
-  emptyQueue: { gap: 6, alignItems: "center", paddingVertical: 22 },
-  emptyTitle: { fontSize: 15, fontWeight: "800" },
-  emptySub: { fontSize: 12, textAlign: "center", lineHeight: 18 },
-  requestCard: { borderRadius: RYVV_RADII.container, gap: 10 },
-  reqTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  reqDist: { fontSize: 12, fontWeight: "700" },
-  reqFare: { fontSize: 26, fontWeight: "900" },
-  reqStops: { gap: 4 },
-  stopLine: { fontSize: 13, fontWeight: "600" },
-  counterBlock: { gap: 8, marginTop: 4 },
-  counterChips: { flexDirection: "row", gap: 8 },
-  counterChip: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
+  sosIconCircle: {
+    width: 26,
+    height: 26,
+    borderRadius: 9,
+    backgroundColor: "#E11D48",
     alignItems: "center",
     justifyContent: "center"
   },
-  counterChipText: { fontSize: 13, fontWeight: "800" },
+  sosText: { fontSize: 13, fontWeight: "900" },
+  navLaunchBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  navLaunchTitle: { fontSize: 14, fontWeight: "800" },
+  navLaunchSub: { fontSize: 11.5, marginTop: 1 },
   breakdownBox: {
-    borderRadius: RYVV_RADII.input,
+    borderRadius: 16,
     borderWidth: 1,
     padding: 12,
     gap: 6
   },
-  breakdownRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center"
-  },
-  breakdownLabel: { fontSize: 12, fontWeight: "500" },
-  breakdownVal: { fontSize: 12, fontWeight: "700" },
+  breakdownRow: { flexDirection: "row", justifyContent: "space-between" },
+  breakdownLabel: { fontSize: 12.5, fontWeight: "600" },
+  breakdownVal: { fontSize: 12.5, fontWeight: "700" },
   breakdownNetRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    alignItems: "center",
-    borderTopWidth: 1,
-    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 7,
     marginTop: 2
   },
-  breakdownNetLabel: { fontSize: 13, fontWeight: "800" },
-  breakdownNetVal: { fontSize: 15, fontWeight: "900" }
+  breakdownNetLabel: { fontSize: 13.5, fontWeight: "800" },
+  breakdownNetVal: { fontSize: 15.5, fontWeight: "900" },
+  fsmStack: { gap: 8 },
+  pinLabelRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  pinInput: {
+    height: 54,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    textAlign: "center",
+    fontSize: 24,
+    fontWeight: "900",
+    letterSpacing: 10
+  },
+  reqHeadRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  reqCard: { borderRadius: 18, borderWidth: 1, padding: 14, gap: 12 },
+  reqTop: { flexDirection: "row", alignItems: "flex-start", gap: 10 },
+  reqAddr: { fontSize: 15, fontWeight: "800" },
+  reqDrop: { fontSize: 12.5, marginTop: 2 },
+  reqFare: { fontSize: 17, fontWeight: "900" },
+  reqNet: { fontSize: 11.5, fontWeight: "800", marginTop: 2 },
+  bidRow: { flexDirection: "row", gap: 6 },
+  bidChip: {
+    minHeight: 42,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6
+  },
+  bidChipLabel: { fontSize: 12.5, fontWeight: "800" },
+  idleTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  badgeRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  plateMini: { fontSize: 12, fontWeight: "700" },
+  idleHeading: { fontSize: 19, fontWeight: "800", letterSpacing: -0.4, marginTop: 2 },
+  idleSub: { fontSize: 12.5, lineHeight: 18 },
+  warnBox: { flexDirection: "row", alignItems: "center", gap: 8 },
+  warnText: { flex: 1, fontSize: 12.5, lineHeight: 17 }
 });

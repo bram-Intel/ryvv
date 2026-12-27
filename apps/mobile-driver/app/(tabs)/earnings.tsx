@@ -1,41 +1,80 @@
 import { useCallback, useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react-native";
+import { useFocusEffect } from "expo-router";
+import { AlertTriangle, ExternalLink } from "lucide-react-native";
 import { formatNgnFromKobo } from "@ryvv/shared";
-import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   RyvvBadge,
   RyvvButton,
-  RyvvCard,
+  RyvvCardWaveIcon,
+  RyvvCashIcon,
+  RyvvEmptyReceiptArt,
+  RyvvFadeSlide,
+  RyvvIconBadge,
+  RyvvPullToRefreshScrollView,
+  RyvvSkeleton,
+  RyvvSlidingPillTrack,
   useRyvvAuth,
   useRyvvTheme,
-  type FinanceMeResponse
+  type FinanceMeResponse,
+  type TripRecord
 } from "@ryvv/mobile-core";
 
+type StatementTab = "TRIPS" | "LEDGER";
+
+function formatShortDate(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
 export default function DriverEarningsScreen() {
-  const { theme } = useRyvvTheme();
+  const { theme, isDark } = useRyvvTheme();
   const { api } = useRyvvAuth();
 
   const [finance, setFinance] = useState<FinanceMeResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [activeTab, setActiveTab] = useState<StatementTab>("TRIPS");
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [settling, setSettling] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
 
-  const loadFinance = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.getFinanceSummary();
-      setFinance(res);
-    } catch (err) {
-      setMsg((err as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
+  const loadAll = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const [finRes, tripRes] = await Promise.all([
+          api.getFinanceSummary(),
+          api.getTripHistory(30).catch(() => ({ trips: [] }))
+        ]);
+        setFinance(finRes);
+        setTrips(tripRes.trips);
+      } catch (err) {
+        setMsg((err as Error).message);
+      } finally {
+        setLoadingInitial(false);
+        setRefreshing(false);
+      }
+    },
+    [api]
+  );
 
   useEffect(() => {
-    void loadFinance();
-  }, [loadFinance]);
+    void loadAll(false);
+  }, [loadAll]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+      void loadAll(false);
+    }, [loadAll])
+  );
 
   const driverFin = finance?.driver;
   const owedKobo = driverFin?.commissionOwedKobo ?? 0;
@@ -43,7 +82,7 @@ export default function DriverEarningsScreen() {
   const ratioPct = Math.min(100, Math.round((owedKobo / Math.max(1, ceilingKobo)) * 100));
 
   const handleSettleCommission = async () => {
-    setLoading(true);
+    setSettling(true);
     setMsg(null);
     try {
       const res = await api.initializeCommissionSettlement();
@@ -56,157 +95,359 @@ export default function DriverEarningsScreen() {
     } catch (err) {
       setMsg((err as Error).message);
     } finally {
-      setLoading(false);
+      setSettling(false);
     }
   };
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <View style={styles.topRow}>
-          <Text style={[styles.title, { color: theme.text.primary }]}>Earnings & Commission</Text>
-          <Pressable
-            onPress={() => void loadFinance()}
-            accessibilityLabel="Refresh earnings"
-            style={[
-              styles.iconBtn,
-              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-            ]}
-          >
-            <RefreshCw size={16} color={theme.text.secondary} />
-          </Pressable>
-        </View>
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={() => void loadAll(true)}
+        contentContainerStyle={styles.scroll}
+      >
+        <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
+          <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>PARTNER LEDGER</Text>
+          <Text style={[styles.title, { color: theme.text.primary }]}>Earnings &amp; Trips</Text>
+        </RyvvFadeSlide>
 
-        <RyvvCard elevated brandBorder style={styles.heroCard}>
-          <Text style={[styles.eyebrow, { color: theme.text.muted }]}>
-            WALLET EARNINGS BALANCE
-          </Text>
-          <Text style={[styles.bigAmount, { color: theme.text.primary }]}>
-            {formatNgnFromKobo(driverFin?.earningsBalanceKobo ?? 0)}
-          </Text>
-          <Text style={[styles.subNote, { color: theme.text.secondary }]}>
-            Net payout from RYVV Wallet trips (cash fares are collected directly from riders).
-          </Text>
-        </RyvvCard>
-
-        {/* Cash Commission & Lagos Levy Debt Ceiling Tracker */}
-        <RyvvCard elevated style={styles.debtCard}>
-          <View style={styles.debtHeader}>
-            <View>
-              <Text style={[styles.eyebrow, { color: theme.text.muted }]}>
-                CASH COMMISSION &amp; LEVY OWED
-              </Text>
-              <Text style={[styles.debtValue, { color: theme.text.primary }]}>
-                {formatNgnFromKobo(owedKobo)}
-              </Text>
-            </View>
-            <RyvvBadge
-              label={driverFin?.dispatchBlockedByDebt ? "DISPATCH BLOCKED" : `${ratioPct}% of limit`}
-              tone={
-                driverFin?.dispatchBlockedByDebt
-                  ? "danger"
-                  : ratioPct >= 75
-                    ? "warning"
-                    : "success"
-              }
-            />
-          </View>
-
-          <View style={[styles.barTrack, { backgroundColor: theme.bg.canvas }]}>
+        {loadingInitial ? (
+          <View style={{ gap: 14 }}>
             <View
               style={[
-                styles.barFill,
-                {
-                  width: `${ratioPct}%`,
-                  backgroundColor:
-                    driverFin?.dispatchBlockedByDebt
-                      ? theme.semantic.dangerText
-                      : ratioPct >= 75
-                        ? theme.semantic.warningText
-                        : theme.brand.primary
-                }
-              ]}
-            />
-          </View>
-
-          <Text style={[styles.subNote, { color: theme.text.muted }]}>
-            Cash-trip debt ceiling: {formatNgnFromKobo(ceilingKobo)}. Includes Lagos ₦20 flat road
-            levy per completed Lagos trip.
-          </Text>
-
-          {driverFin?.dispatchBlockedByDebt ? (
-            <View
-              style={[
-                styles.alertBox,
-                {
-                  backgroundColor: theme.semantic.dangerBg,
-                  borderColor: theme.semantic.dangerBorder
-                }
+                styles.capsule,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, padding: 18, gap: 10 }
               ]}
             >
-              <AlertTriangle size={16} color={theme.semantic.dangerText} />
-              <Text style={[styles.alertText, { color: theme.semantic.dangerText }]}>
-                Settle your balance via Paystack to unlock online dispatch immediately.
-              </Text>
+              <RyvvSkeleton width={120} height={12} borderRadius={6} />
+              <RyvvSkeleton width={170} height={34} borderRadius={10} />
+              <RyvvSkeleton width="85%" height={13} borderRadius={6} />
             </View>
-          ) : null}
-
-          {msg ? <Text style={[styles.msgText, { color: theme.text.brandAccent }]}>{msg}</Text> : null}
-
-          <RyvvButton
-            label={
-              owedKobo > 0
-                ? `Settle ${formatNgnFromKobo(owedKobo)} via Paystack`
-                : "All Commission Cleared"
-            }
-            disabled={owedKobo <= 0}
-            loading={loading}
-            onPress={() => void handleSettleCommission()}
-            rightIcon={owedKobo > 0 ? <ExternalLink size={15} color={theme.text.onBrand} /> : undefined}
-          />
-        </RyvvCard>
-
-        <View style={styles.historyBlock}>
-          <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>Ledger Statement</Text>
-          {(finance?.recentEntries ?? []).length === 0 ? (
-            <Text style={[styles.subNote, { color: theme.text.muted }]}>
-              Completed trip earnings and commission accruals appear here automatically.
-            </Text>
-          ) : (
-            (finance?.recentEntries ?? []).map((entry) => {
-              const positive = entry.amountKobo >= 0;
-              return (
-                <View
-                  key={entry.id}
-                  style={[styles.entryRow, { borderBottomColor: theme.border.subtle }]}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={[styles.entryType, { color: theme.text.primary }]}>
-                      {entry.entryType.replace(/_/g, " ")}
+            <View
+              style={[
+                styles.capsule,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, padding: 18, gap: 12 }
+              ]}
+            >
+              <RyvvSkeleton width={150} height={24} borderRadius={8} />
+              <RyvvSkeleton width="100%" height={10} borderRadius={6} />
+              <RyvvSkeleton width="100%" height={48} borderRadius={24} />
+            </View>
+          </View>
+        ) : (
+          <>
+            {/* Hero Digital Earnings Capsule */}
+            <RyvvFadeSlide triggerKey={focusTick} delay={90} distance={18}>
+              <View
+                style={[
+                  styles.capsule,
+                  styles.heroCapsule,
+                  {
+                    backgroundColor: isDark ? "rgba(11, 79, 217, 0.14)" : theme.bg.subtleTint,
+                    borderColor: theme.border.brand
+                  }
+                ]}
+              >
+                <View style={styles.heroTop}>
+                  <View>
+                    <Text style={[styles.microLabel, { color: theme.text.brandAccent }]}>
+                      DIGITAL EARNINGS BALANCE
                     </Text>
-                    <Text style={[styles.entryDesc, { color: theme.text.muted }]} numberOfLines={1}>
-                      {entry.description ?? new Date(entry.createdAt).toLocaleString()}
+                    <Text style={[styles.bigAmount, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(driverFin?.earningsBalanceKobo ?? 0)}
                     </Text>
                   </View>
-                  <Text
+                  <RyvvIconBadge tone="brand" size={44}>
+                    <RyvvCardWaveIcon size={21} color={theme.brand.velocitySky} />
+                  </RyvvIconBadge>
+                </View>
+                <Text style={[styles.subNote, { color: theme.text.secondary }]}>
+                  Net payout from Paystack digital rides. Cash &amp; direct transfer fares are
+                  collected straight from riders.
+                </Text>
+              </View>
+            </RyvvFadeSlide>
+
+            {/* Cash Commission & Lagos Levy Debt Ceiling Capsule */}
+            <RyvvFadeSlide triggerKey={focusTick} delay={150} distance={18}>
+              <View
+                style={[
+                  styles.capsule,
+                  styles.debtCapsule,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <View style={styles.debtHeader}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.microLabel, { color: theme.text.muted }]}>
+                      COMMISSION &amp; LAGOS LEVY OWED
+                    </Text>
+                    <Text style={[styles.debtValue, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(owedKobo)}
+                    </Text>
+                  </View>
+                  <RyvvBadge
+                    label={
+                      driverFin?.dispatchBlockedByDebt ? "DISPATCH PAUSED" : `${ratioPct}% of cap`
+                    }
+                    tone={
+                      driverFin?.dispatchBlockedByDebt
+                        ? "danger"
+                        : ratioPct >= 75
+                          ? "warning"
+                          : "success"
+                    }
+                  />
+                </View>
+
+                <View style={[styles.barTrack, { backgroundColor: theme.bg.canvas }]}>
+                  <View
                     style={[
-                      styles.entryAmt,
+                      styles.barFill,
                       {
-                        color: positive
-                          ? theme.semantic.successText
-                          : theme.semantic.dangerText
+                        width: `${ratioPct}%`,
+                        backgroundColor: driverFin?.dispatchBlockedByDebt
+                          ? theme.semantic.dangerText
+                          : ratioPct >= 75
+                            ? theme.semantic.warningText
+                            : theme.brand.velocitySky
+                      }
+                    ]}
+                  />
+                </View>
+
+                <Text style={[styles.subNote, { color: theme.text.muted }]}>
+                  Debt ceiling: {formatNgnFromKobo(ceilingKobo)} · includes mandatory Lagos ₦20
+                  flat road levy per completed Lagos trip.
+                </Text>
+
+                {driverFin?.dispatchBlockedByDebt ? (
+                  <View
+                    style={[
+                      styles.alertBox,
+                      {
+                        backgroundColor: theme.semantic.dangerBg,
+                        borderColor: theme.semantic.dangerBorder
                       }
                     ]}
                   >
-                    {positive ? "+" : "-"}
-                    {formatNgnFromKobo(Math.abs(entry.amountKobo))}
+                    <AlertTriangle size={16} color={theme.semantic.dangerText} />
+                    <Text style={[styles.alertText, { color: theme.semantic.dangerText }]}>
+                      Settle your balance via Paystack to unlock online dispatch immediately.
+                    </Text>
+                  </View>
+                ) : null}
+
+                {msg ? (
+                  <Text style={[styles.msgText, { color: theme.text.brandAccent }]}>{msg}</Text>
+                ) : null}
+
+                <RyvvButton
+                  label={
+                    owedKobo > 0
+                      ? `Settle ${formatNgnFromKobo(owedKobo)} via Paystack`
+                      : "All Commission Cleared"
+                  }
+                  disabled={owedKobo <= 0}
+                  loading={settling}
+                  onPress={() => void handleSettleCommission()}
+                  rightIcon={
+                    owedKobo > 0 ? <ExternalLink size={15} color={theme.text.onBrand} /> : undefined
+                  }
+                />
+              </View>
+            </RyvvFadeSlide>
+
+            {/* Spring-Gliding Switcher: Trip History vs Ledger Statement */}
+            <RyvvFadeSlide triggerKey={focusTick} delay={210} distance={18} style={{ gap: 12 }}>
+              <RyvvSlidingPillTrack
+                count={2}
+                activeIndex={activeTab === "TRIPS" ? 0 : 1}
+                pillBackground={theme.bg.subtleTint}
+                pillBorderColor={theme.border.brand}
+                padding={4}
+                borderRadius={12}
+                style={[
+                  styles.tabTrack,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <Pressable onPress={() => setActiveTab("TRIPS")} style={styles.tabBtn}>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      {
+                        color:
+                          activeTab === "TRIPS" ? theme.text.brandAccent : theme.text.secondary
+                      }
+                    ]}
+                  >
+                    Trip History ({trips.length})
+                  </Text>
+                </Pressable>
+                <Pressable onPress={() => setActiveTab("LEDGER")} style={styles.tabBtn}>
+                  <Text
+                    style={[
+                      styles.tabLabel,
+                      {
+                        color:
+                          activeTab === "LEDGER" ? theme.text.brandAccent : theme.text.secondary
+                      }
+                    ]}
+                  >
+                    Ledger ({finance?.recentEntries.length ?? 0})
+                  </Text>
+                </Pressable>
+              </RyvvSlidingPillTrack>
+
+              {activeTab === "TRIPS" ? (
+                trips.length === 0 ? (
+                  <View style={styles.emptyStage}>
+                    <RyvvEmptyReceiptArt size={120} />
+                    <Text style={[styles.emptyTitle, { color: theme.text.primary }]}>
+                      No completed trips yet
+                    </Text>
+                    <Text style={[styles.emptySub, { color: theme.text.muted }]}>
+                      Every completed Lagos ride with gross fare, commission, and net earnings will
+                      appear here.
+                    </Text>
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      styles.capsule,
+                      { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                    ]}
+                  >
+                    {trips.map((trip, idx) => {
+                      const cancelled =
+                        trip.status === "CANCELLED_BY_RIDER" ||
+                        trip.status === "CANCELLED_BY_DRIVER" ||
+                        trip.status === "EXPIRED";
+                      return (
+                        <View
+                          key={trip.id}
+                          style={[
+                            styles.rowItem,
+                            idx < trips.length - 1 && {
+                              borderBottomWidth: StyleSheet.hairlineWidth,
+                              borderBottomColor: theme.border.subtle
+                            }
+                          ]}
+                        >
+                          <RyvvIconBadge tone={cancelled ? "danger" : "brand"} size={38}>
+                            <RyvvCashIcon
+                              size={18}
+                              color={
+                                cancelled ? theme.semantic.dangerText : theme.brand.velocitySky
+                              }
+                            />
+                          </RyvvIconBadge>
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <Text
+                              style={[styles.rowTitle, { color: theme.text.primary }]}
+                              numberOfLines={1}
+                            >
+                              {trip.dropoffAddress}
+                            </Text>
+                            <Text style={[styles.rowMeta, { color: theme.text.muted }]}>
+                              {formatShortDate(trip.createdAt)} ·{" "}
+                              {cancelled ? trip.status.replace(/_/g, " ") : trip.paymentMethod}
+                            </Text>
+                          </View>
+                          <View style={{ alignItems: "flex-end" }}>
+                            <Text
+                              style={[
+                                styles.rowAmount,
+                                {
+                                  color: cancelled
+                                    ? theme.semantic.dangerText
+                                    : theme.semantic.successText
+                                }
+                              ]}
+                            >
+                              {cancelled
+                                ? "₦0"
+                                : formatNgnFromKobo(
+                                    trip.driverNetKobo ??
+                                      trip.agreedFareKobo ??
+                                      trip.proposedFareKobo
+                                  )}
+                            </Text>
+                            {!cancelled && trip.driverNetKobo != null ? (
+                              <Text style={[styles.rowNetTag, { color: theme.text.muted }]}>
+                                Net
+                              </Text>
+                            ) : null}
+                          </View>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )
+              ) : (finance?.recentEntries ?? []).length === 0 ? (
+                <View style={styles.emptyStage}>
+                  <RyvvEmptyReceiptArt size={120} />
+                  <Text style={[styles.emptyTitle, { color: theme.text.primary }]}>
+                    No ledger entries yet
+                  </Text>
+                  <Text style={[styles.emptySub, { color: theme.text.muted }]}>
+                    Trip payouts, cash commission accruals, and Paystack settlements appear here.
                   </Text>
                 </View>
-              );
-            })
-          )}
-        </View>
-      </ScrollView>
+              ) : (
+                <View
+                  style={[
+                    styles.capsule,
+                    { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                  ]}
+                >
+                  {(finance?.recentEntries ?? []).map((entry, idx, arr) => {
+                    const positive = entry.amountKobo >= 0;
+                    return (
+                      <View
+                        key={entry.id}
+                        style={[
+                          styles.rowItem,
+                          idx < arr.length - 1 && {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: theme.border.subtle
+                          }
+                        ]}
+                      >
+                        <View style={{ flex: 1 }}>
+                          <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                            {entry.entryType.replace(/_/g, " ")}
+                          </Text>
+                          <Text
+                            style={[styles.rowMeta, { color: theme.text.muted }]}
+                            numberOfLines={1}
+                          >
+                            {entry.description ?? formatShortDate(entry.createdAt)}
+                          </Text>
+                        </View>
+                        <Text
+                          style={[
+                            styles.rowAmount,
+                            {
+                              color: positive
+                                ? theme.semantic.successText
+                                : theme.semantic.dangerText
+                            }
+                          ]}
+                        >
+                          {positive ? "+" : "-"}
+                          {formatNgnFromKobo(Math.abs(entry.amountKobo))}
+                        </Text>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+            </RyvvFadeSlide>
+          </>
+        )}
+      </RyvvPullToRefreshScrollView>
     </SafeAreaView>
   );
 }
@@ -214,52 +455,56 @@ export default function DriverEarningsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 34,
     gap: 14,
-    maxWidth: 560,
+    maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
-  topRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
-  title: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
-  iconBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: RYVV_RADII.input,
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.3, marginBottom: 2 },
+  title: { fontSize: 29, fontWeight: "800", letterSpacing: -0.7 },
+  capsule: {
+    borderRadius: 22,
     borderWidth: 1,
-    alignItems: "center",
-    justifyContent: "center"
+    overflow: "hidden"
   },
-  heroCard: { borderRadius: RYVV_RADII.container, gap: 6 },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.4 },
-  bigAmount: { fontSize: 34, fontWeight: "900", letterSpacing: -0.8 },
-  subNote: { fontSize: 12, lineHeight: 18 },
-  debtCard: { borderRadius: RYVV_RADII.container, gap: 12 },
+  heroCapsule: { padding: 18, gap: 10 },
+  heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
+  microLabel: { fontSize: 10.5, fontWeight: "800", letterSpacing: 0.9 },
+  bigAmount: { fontSize: 34, fontWeight: "900", letterSpacing: -0.9, marginTop: 2 },
+  subNote: { fontSize: 12.5, lineHeight: 18.5 },
+  debtCapsule: { padding: 18, gap: 12 },
   debtHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start" },
-  debtValue: { fontSize: 24, fontWeight: "900", marginTop: 2 },
-  barTrack: { height: 10, borderRadius: 6, overflow: "hidden" },
+  debtValue: { fontSize: 25, fontWeight: "900", marginTop: 2, letterSpacing: -0.4 },
+  barTrack: { height: 9, borderRadius: 6, overflow: "hidden" },
   barFill: { height: "100%", borderRadius: 6 },
   alertBox: {
     flexDirection: "row",
     alignItems: "center",
     gap: 8,
     borderWidth: 1,
-    borderRadius: RYVV_RADII.input,
-    padding: 10
+    borderRadius: 14,
+    padding: 11
   },
-  alertText: { flex: 1, fontSize: 12, fontWeight: "700" },
+  alertText: { flex: 1, fontSize: 12, fontWeight: "700", lineHeight: 17 },
   msgText: { fontSize: 12, fontWeight: "600", lineHeight: 18 },
-  historyBlock: { gap: 8 },
-  sectionTitle: { fontSize: 15, fontWeight: "800" },
-  entryRow: {
+  tabTrack: { borderRadius: 15, borderWidth: 1 },
+  tabBtn: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center" },
+  tabLabel: { fontSize: 13, fontWeight: "700" },
+  emptyStage: { alignItems: "center", paddingVertical: 28, gap: 8 },
+  emptyTitle: { fontSize: 17, fontWeight: "800" },
+  emptySub: { fontSize: 13, textAlign: "center", lineHeight: 19, maxWidth: 280 },
+  rowItem: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    gap: 10
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14
   },
-  entryType: { fontSize: 13, fontWeight: "700" },
-  entryDesc: { fontSize: 12, marginTop: 2 },
-  entryAmt: { fontSize: 14, fontWeight: "800" }
+  rowTitle: { fontSize: 14.5, fontWeight: "700" },
+  rowMeta: { fontSize: 12, marginTop: 2 },
+  rowAmount: { fontSize: 15, fontWeight: "800" },
+  rowNetTag: { fontSize: 10.5, fontWeight: "700", marginTop: 1 }
 });

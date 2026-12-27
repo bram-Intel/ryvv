@@ -1,23 +1,73 @@
-import { useState } from "react";
-import { Alert, Platform, ScrollView, StyleSheet, Text, View } from "react-native";
+import { useCallback, useState } from "react";
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
-import { LogOut, Moon, Sun, Trash2 } from "lucide-react-native";
-import { RYVV_BRAND, RYVV_RADII } from "@ryvv/ui-tokens";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
-  RyvvBadge,
+  ChevronRight,
+  ExternalLink,
+  Globe,
+  Info,
+  LogOut,
+  Trash2
+} from "lucide-react-native";
+import { RYVV_BRAND } from "@ryvv/ui-tokens";
+import {
   RyvvButton,
-  RyvvCard,
+  RyvvCashIcon,
+  RyvvFadeSlide,
+  RyvvKycDocIcon,
+  RyvvNavArrowIcon,
+  RyvvPressableScale,
+  RyvvPulseBeacon,
+  RyvvShieldIcon,
+  RyvvSlidingPillTrack,
+  RyvvThemeIcon,
+  RyvvToggle,
   useRyvvAuth,
-  useRyvvTheme
+  useRyvvTheme,
+  type ThemePreference
 } from "@ryvv/mobile-core";
 import { stopDriverBackgroundTracking } from "../../src/tasks/background-location";
 
+const APPEARANCE_OPTIONS: { id: ThemePreference; label: string }[] = [
+  { id: "system", label: "System" },
+  { id: "light", label: "Daylight" },
+  { id: "dark", label: "Midnight" }
+];
+
 export default function DriverProfileScreen() {
-  const { theme, isDark, toggleMode } = useRyvvTheme();
+  const { theme, isDark, preference, setPreference } = useRyvvTheme();
   const { session, signOut, deleteAccount } = useRyvvAuth();
   const router = useRouter();
+
+  const [focusTick, setFocusTick] = useState(0);
+  const [appearanceExpanded, setAppearanceExpanded] = useState(false);
+  const [requestHaptics, setRequestHaptics] = useState(true);
+  const [adaptiveGps, setAdaptiveGps] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+    }, [])
+  );
+
+  const fullName = session?.user.fullName?.trim() || "RYVV Partner Driver";
+  const contactLine = session?.user.phoneE164 ?? session?.user.email ?? "Verified Partner";
+  const initials = fullName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() ?? "")
+    .join("");
+
+  const activeAppearanceLabel =
+    APPEARANCE_OPTIONS.find((o) => o.id === preference)?.label ?? "Midnight";
+
+  const handleOpenRiderApp = () => {
+    void Linking.openURL("ryvv://").catch(() => {
+      void Linking.openURL("https://ryvv.net").catch(() => undefined);
+    });
+  };
 
   const handleSignOut = async () => {
     setBusy(true);
@@ -55,57 +105,319 @@ export default function DriverProfileScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
+      <View style={styles.topBar}>
+        <Text style={[styles.headerTitle, { color: theme.text.primary }]}>Account</Text>
+      </View>
+
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: theme.text.primary }]}>Driver Profile</Text>
+        {/* Capsule 1: Partner Identity Pill */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={50} distance={16}>
+          <View
+            style={[
+              styles.capsule,
+              styles.identityCapsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View
+              style={[
+                styles.avatarRing,
+                {
+                  borderColor: theme.brand.velocitySky,
+                  backgroundColor: isDark ? "rgba(24, 160, 251, 0.14)" : theme.bg.subtleTint
+                }
+              ]}
+            >
+              <View style={[styles.avatarInner, { backgroundColor: theme.brand.primary }]}>
+                <Text style={styles.avatarInitials}>{initials || "D"}</Text>
+              </View>
+            </View>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.identityName, { color: theme.text.primary }]} numberOfLines={1}>
+                {fullName}
+              </Text>
+              <Text style={[styles.identitySub, { color: theme.text.muted }]} numberOfLines={1}>
+                {contactLine}
+              </Text>
+            </View>
+          </View>
+        </RyvvFadeSlide>
 
-        <RyvvCard elevated style={styles.identityCard}>
-          <RyvvBadge label={session?.user.role ?? "DRIVER"} tone="brand" />
-          <Text style={[styles.name, { color: theme.text.primary }]}>
-            {session?.user.fullName ?? "RYVV Partner Driver"}
-          </Text>
-          <Text style={[styles.contact, { color: theme.text.muted }]}>
-            {session?.user.phoneE164 ?? session?.user.email ?? "Verified Partner"}
-          </Text>
-        </RyvvCard>
+        {/* Capsule 2: Featured Partner Compliance & Earnings Capsule */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={100} distance={18}>
+          <View
+            style={[
+              styles.capsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={styles.featuredTopRow}>
+              <View style={styles.rowLeft}>
+                <RyvvKycDocIcon size={20} color={theme.brand.velocitySky} filled />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Partner Compliance
+                </Text>
+              </View>
+              <Text style={[styles.rowValue, { color: theme.text.muted }]}>Lagos 7-Doc</Text>
+            </View>
 
-        <RyvvCard style={styles.sectionCard}>
-          <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
-            Cockpit Display Mode
-          </Text>
-          <Text style={[styles.sectionSub, { color: theme.text.muted }]}>
-            Midnight Runway Dark Mode is recommended for night driving in Lagos &amp; Abuja.
-          </Text>
-          <RyvvButton
-            label={isDark ? "Switch to Velocity Daylight" : "Switch to Midnight Runway"}
-            variant="secondary"
-            onPress={toggleMode}
-            leftIcon={
-              isDark ? (
-                <Sun size={16} color={theme.text.primary} />
-              ) : (
-                <Moon size={16} color={theme.text.primary} />
-              )
-            }
-          />
-        </RyvvCard>
+            <View style={styles.featuredCtaWrap}>
+              <RyvvButton
+                label="Manage KYC & Vehicle"
+                onPress={() => router.push("/(tabs)/kyc")}
+              />
+            </View>
 
-        <View style={styles.actions}>
-          <RyvvButton
-            label="Sign Out"
-            variant="secondary"
-            loading={busy}
-            onPress={() => void handleSignOut()}
-            leftIcon={<LogOut size={16} color={theme.text.primary} />}
-          />
+            <View style={[styles.insetDivider, { backgroundColor: theme.border.subtle }]} />
 
-          <RyvvButton
-            label="Delete Driver Account"
-            variant="danger"
-            disabled={busy}
-            onPress={handleDeleteAccount}
-            leftIcon={<Trash2 size={16} color={theme.text.onBrand} />}
-          />
-        </View>
+            <Pressable onPress={() => router.push("/(tabs)/earnings")} style={styles.capsuleRow}>
+              <View style={styles.rowLeft}>
+                <RyvvCashIcon size={19} color={theme.text.secondary} />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Earnings &amp; Commission
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.text.muted} />
+            </Pressable>
+          </View>
+        </RyvvFadeSlide>
+
+        {/* Capsule 3: Standalone Appearance Capsule (Midnight recommended for night driving) */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={150} distance={18}>
+          <View
+            style={[
+              styles.capsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <Pressable
+              onPress={() => setAppearanceExpanded((prev) => !prev)}
+              style={styles.capsuleRow}
+            >
+              <View style={styles.rowLeft}>
+                <RyvvThemeIcon size={19} color={theme.text.secondary} />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Cockpit appearance
+                </Text>
+              </View>
+              <View style={styles.rowRight}>
+                <Text style={[styles.rowValue, { color: theme.text.brandAccent }]}>
+                  {activeAppearanceLabel}
+                </Text>
+                <ChevronRight size={17} color={theme.text.muted} />
+              </View>
+            </Pressable>
+
+            {appearanceExpanded ? (
+              <View style={styles.appearanceTray}>
+                <RyvvSlidingPillTrack
+                  count={APPEARANCE_OPTIONS.length}
+                  activeIndex={Math.max(
+                    0,
+                    APPEARANCE_OPTIONS.findIndex((o) => o.id === preference)
+                  )}
+                  pillBackground={theme.bg.subtleTint}
+                  pillBorderColor={theme.border.brand}
+                  padding={4}
+                  borderRadius={12}
+                  style={[
+                    styles.segmentedTrack,
+                    { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                  ]}
+                >
+                  {APPEARANCE_OPTIONS.map((opt) => {
+                    const active = preference === opt.id;
+                    return (
+                      <Pressable
+                        key={opt.id}
+                        onPress={() => setPreference(opt.id)}
+                        style={styles.segmentBtn}
+                      >
+                        <Text
+                          style={[
+                            styles.segmentLabel,
+                            { color: active ? theme.text.brandAccent : theme.text.secondary }
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </RyvvSlidingPillTrack>
+              </View>
+            ) : null}
+          </View>
+        </RyvvFadeSlide>
+
+        {/* Capsule 4: Switch to Rider App */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={195} distance={18}>
+          <RyvvPressableScale
+            scaleTo={0.985}
+            onPress={handleOpenRiderApp}
+            style={[
+              styles.capsule,
+              styles.switchCapsule,
+              {
+                backgroundColor: isDark ? "rgba(11, 79, 217, 0.14)" : theme.bg.subtleTint,
+                borderColor: theme.border.brand
+              }
+            ]}
+          >
+            <View style={styles.rowLeft}>
+              <RyvvNavArrowIcon size={20} color={theme.brand.velocitySky} filled />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Book a ride on RYVV
+                </Text>
+                <Text style={[styles.marketMeta, { color: theme.text.secondary }]}>
+                  Open the dedicated RYVV Passenger app
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={17} color={theme.text.brandAccent} />
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
+
+        {/* Capsule 5: Live Operating Market */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={230} distance={18}>
+          <View
+            style={[
+              styles.capsule,
+              styles.marketCapsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={styles.rowLeft}>
+              <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.5} />
+              <View>
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Lagos Metropolitan
+                </Text>
+                <Text style={[styles.marketMeta, { color: theme.text.muted }]}>
+                  Partner Dispatch Active · NGN
+                </Text>
+              </View>
+            </View>
+            <Globe size={18} color={theme.text.muted} />
+          </View>
+        </RyvvFadeSlide>
+
+        {/* Quiet Section: Driving preferences */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={270} distance={18} style={styles.sectionGroup}>
+          <Text style={[styles.sectionLabel, { color: theme.text.muted }]}>
+            Driving preferences
+          </Text>
+
+          <View
+            style={[
+              styles.capsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={styles.toggleCardBlock}>
+              <View style={styles.toggleHeader}>
+                <Text style={[styles.toggleTitle, { color: theme.text.primary }]}>
+                  Incoming request haptics
+                </Text>
+                <RyvvToggle
+                  value={requestHaptics}
+                  onValueChange={setRequestHaptics}
+                  accessibilityLabel="Toggle incoming ride haptic alerts"
+                />
+              </View>
+              <Text style={[styles.toggleDesc, { color: theme.text.muted }]}>
+                Play a tactile burst alert whenever a new Lagos trip request arrives.
+              </Text>
+            </View>
+
+            <View style={[styles.fullDivider, { backgroundColor: theme.border.subtle }]} />
+
+            <View style={styles.toggleCardBlock}>
+              <View style={styles.toggleHeader}>
+                <Text style={[styles.toggleTitle, { color: theme.text.primary }]}>
+                  Adaptive GPS battery saver
+                </Text>
+                <RyvvToggle
+                  value={adaptiveGps}
+                  onValueChange={setAdaptiveGps}
+                  accessibilityLabel="Toggle adaptive GPS battery saver"
+                />
+              </View>
+              <Text style={[styles.toggleDesc, { color: theme.text.muted }]}>
+                Automatically uses 10s balanced pings while waiting and switches to high-accuracy
+                4s GPS during active trips.
+              </Text>
+            </View>
+
+            <View style={[styles.fullDivider, { backgroundColor: theme.border.subtle }]} />
+
+            <Pressable
+              onPress={() => void Linking.openURL("tel:112").catch(() => undefined)}
+              style={styles.capsuleRow}
+            >
+              <View style={styles.rowLeft}>
+                <RyvvShieldIcon size={18} color={theme.semantic.dangerText} />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
+                  Nigeria Emergency 112
+                </Text>
+              </View>
+              <ExternalLink size={16} color={theme.text.muted} />
+            </Pressable>
+          </View>
+        </RyvvFadeSlide>
+
+        {/* Quiet Section: App & account */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={310} distance={18} style={styles.sectionGroup}>
+          <Text style={[styles.sectionLabel, { color: theme.text.muted }]}>App &amp; account</Text>
+
+          <View
+            style={[
+              styles.capsule,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
+          >
+            <View style={styles.capsuleRow}>
+              <View style={styles.rowLeft}>
+                <Info size={18} color={theme.text.secondary} />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Version</Text>
+              </View>
+              <Text style={[styles.rowValue, { color: theme.text.muted }]}>
+                1.0.0 · {RYVV_BRAND.name} Driver
+              </Text>
+            </View>
+
+            <View style={[styles.insetDivider, { backgroundColor: theme.border.subtle }]} />
+
+            <Pressable
+              disabled={busy}
+              onPress={() => void handleSignOut()}
+              style={styles.capsuleRow}
+            >
+              <View style={styles.rowLeft}>
+                <LogOut size={18} color={theme.text.secondary} />
+                <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Sign out</Text>
+              </View>
+              <ChevronRight size={17} color={theme.text.muted} />
+            </Pressable>
+
+            <View style={[styles.insetDivider, { backgroundColor: theme.border.subtle }]} />
+
+            <Pressable
+              disabled={busy}
+              onPress={handleDeleteAccount}
+              style={styles.capsuleRow}
+            >
+              <View style={styles.rowLeft}>
+                <Trash2 size={18} color={theme.semantic.dangerText} />
+                <Text style={[styles.rowTitle, { color: theme.semantic.dangerText }]}>
+                  Delete driver account
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.semantic.dangerText} />
+            </Pressable>
+          </View>
+        </RyvvFadeSlide>
 
         <Text style={[styles.versionNote, { color: theme.text.muted }]}>
           {RYVV_BRAND.name} Driver · {RYVV_BRAND.tagline}
@@ -117,20 +429,118 @@ export default function DriverProfileScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  topBar: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 18,
+    paddingTop: 10,
+    paddingBottom: 12
+  },
+  headerTitle: {
+    fontSize: 19,
+    fontWeight: "800",
+    letterSpacing: -0.3
+  },
   scroll: {
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingTop: 4,
+    paddingBottom: 38,
     gap: 14,
-    maxWidth: 560,
+    maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
-  title: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
-  identityCard: { borderRadius: RYVV_RADII.container, gap: 6 },
-  name: { fontSize: 20, fontWeight: "800", marginTop: 4 },
-  contact: { fontSize: 13, fontWeight: "500" },
-  sectionCard: { gap: 10 },
-  sectionTitle: { fontSize: 15, fontWeight: "800" },
-  sectionSub: { fontSize: 13, lineHeight: 19 },
-  actions: { gap: 10, marginTop: 6 },
-  versionNote: { textAlign: "center", fontSize: 11, marginTop: 8 }
+  capsule: {
+    borderRadius: 22,
+    borderWidth: 1,
+    overflow: "hidden"
+  },
+  identityCapsule: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14
+  },
+  avatarRing: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    padding: 2,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  avatarInner: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 20,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  avatarInitials: { color: "#FFFFFF", fontSize: 17, fontWeight: "800" },
+  identityName: { fontSize: 16.5, fontWeight: "800", letterSpacing: -0.2 },
+  identitySub: { fontSize: 13, marginTop: 2 },
+  featuredTopRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 14
+  },
+  featuredCtaWrap: { paddingHorizontal: 16, paddingBottom: 16 },
+  capsuleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    minHeight: 56,
+    paddingVertical: 14,
+    gap: 12
+  },
+  rowLeft: { flexDirection: "row", alignItems: "center", gap: 14, flexShrink: 1 },
+  rowRight: { flexDirection: "row", alignItems: "center", gap: 6 },
+  rowTitle: { fontSize: 15.5, fontWeight: "600" },
+  rowValue: { fontSize: 14, fontWeight: "500" },
+  insetDivider: { height: StyleSheet.hairlineWidth, marginLeft: 50, marginRight: 18 },
+  fullDivider: { height: StyleSheet.hairlineWidth, marginHorizontal: 18 },
+  appearanceTray: { paddingHorizontal: 16, paddingBottom: 14 },
+  segmentedTrack: { flexDirection: "row", padding: 4, borderRadius: 14, borderWidth: 1 },
+  segmentBtn: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  segmentLabel: { fontSize: 13, fontWeight: "700" },
+  switchCapsule: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingVertical: 15,
+    gap: 12
+  },
+  marketCapsule: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 18,
+    paddingVertical: 15
+  },
+  marketMeta: { fontSize: 12.5, marginTop: 2 },
+  sectionGroup: { gap: 10, marginTop: 6 },
+  sectionLabel: { fontSize: 14, fontWeight: "600", paddingHorizontal: 6 },
+  toggleCardBlock: { paddingHorizontal: 18, paddingVertical: 16, gap: 8 },
+  toggleHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12
+  },
+  toggleTitle: { fontSize: 15.5, fontWeight: "600", flex: 1 },
+  toggleDesc: { fontSize: 13.5, lineHeight: 19.5 },
+  versionNote: { textAlign: "center", fontSize: 11.5, marginTop: 6 }
 });

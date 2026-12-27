@@ -1,28 +1,45 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
-import { CheckCircle2, FileUp, ShieldCheck } from "lucide-react-native";
-import { RYVV_RADII } from "@ryvv/ui-tokens";
+import { CheckCircle2, FileUp } from "lucide-react-native";
 import {
   RyvvApiError,
   RyvvBadge,
   RyvvButton,
-  RyvvCard,
+  RyvvFadeSlide,
+  RyvvIconBadge,
+  RyvvKycDocIcon,
+  RyvvPressableScale,
+  RyvvPullToRefreshScrollView,
+  RyvvPulseBeacon,
+  RyvvSkeleton,
+  RyvvSlidingPillTrack,
+  RyvvSteeringIcon,
   useRyvvAuth,
   useRyvvTheme,
   type DriverMeResponse
 } from "@ryvv/mobile-core";
 
+const VEHICLE_TIERS = [
+  { code: "ECONOMY" as const, label: "RYVV Go" },
+  { code: "COMFORT" as const, label: "Comfort" },
+  { code: "EXECUTIVE" as const, label: "Executive" }
+];
+
 export default function DriverKycScreen() {
-  const { theme } = useRyvvTheme();
+  const { theme, isDark } = useRyvvTheme();
   const { api } = useRyvvAuth();
 
   const [profile, setProfile] = useState<DriverMeResponse | null>(null);
+  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
 
-  // Onboarding vehicle form
-  const [zoneSlug, setZoneSlug] = useState<"lagos" | "abuja">("lagos");
+  // Lagos-first onboarding vehicle form
+  const zoneSlug = "lagos" as const;
   const [categoryCode, setCategoryCode] = useState<"ECONOMY" | "COMFORT" | "EXECUTIVE">("ECONOMY");
   const [make, setMake] = useState("Toyota");
   const [model, setModel] = useState("Corolla");
@@ -32,32 +49,43 @@ export default function DriverKycScreen() {
   const [engineCc, setEngineCc] = useState("1800");
 
   const [busyDoc, setBusyDoc] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const loadProfile = useCallback(async () => {
-    setLoading(true);
-    try {
-      const me = await api.getDriverProfile();
-      setProfile(me);
-      setNeedsOnboarding(false);
-    } catch (err) {
-      if (err instanceof RyvvApiError && err.code === "DRIVER_PROFILE_NOT_FOUND") {
-        setNeedsOnboarding(true);
-      } else {
-        setNotice({ kind: "err", text: (err as Error).message });
+  const loadProfile = useCallback(
+    async (manual = false) => {
+      if (manual) setRefreshing(true);
+      try {
+        const me = await api.getDriverProfile();
+        setProfile(me);
+        setNeedsOnboarding(false);
+      } catch (err) {
+        if (err instanceof RyvvApiError && err.code === "DRIVER_PROFILE_NOT_FOUND") {
+          setNeedsOnboarding(true);
+        } else {
+          setNotice({ kind: "err", text: (err as Error).message });
+        }
+      } finally {
+        setLoadingInitial(false);
+        setRefreshing(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [api]);
+    },
+    [api]
+  );
 
   useEffect(() => {
-    void loadProfile();
+    void loadProfile(false);
   }, [loadProfile]);
 
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+      void loadProfile(false);
+    }, [loadProfile])
+  );
+
   const handleOnboard = async () => {
-    setLoading(true);
+    setSubmitting(true);
     setNotice(null);
     try {
       await api.onboardDriver({
@@ -74,13 +102,13 @@ export default function DriverKycScreen() {
       });
       setNotice({
         kind: "ok",
-        text: "Vehicle registered! Upload your required state KYC documents below."
+        text: "Vehicle registered! Upload your 7 Lagos KYC documents below."
       });
-      await loadProfile();
+      await loadProfile(false);
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
@@ -90,7 +118,7 @@ export default function DriverKycScreen() {
     try {
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        quality: 0.7
+        quality: 0.72
       });
 
       if (picked.canceled) return;
@@ -101,7 +129,7 @@ export default function DriverKycScreen() {
       // 1. Obtain native SigV4 Cloudflare R2 presigned upload URL
       const presigned = await api.presignDocumentUpload(docType, contentType);
 
-      // 2. Upload image directly to R2 when live credentials are configured
+      // 2. Upload image directly to private Cloudflare R2 bucket
       if (!presigned.uploadUrl.includes("localhost-r2-placeholder")) {
         const blob = await fetch(asset.uri).then((r) => r.blob());
         await fetch(presigned.uploadUrl, {
@@ -121,9 +149,9 @@ export default function DriverKycScreen() {
 
       setNotice({
         kind: "ok",
-        text: `${docType} uploaded. Current verification status: ${submitted.driverStatus}.`
+        text: `${docType.replace(/_/g, " ")} uploaded · Status: ${submitted.driverStatus}.`
       });
-      await loadProfile();
+      await loadProfile(false);
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
@@ -131,13 +159,28 @@ export default function DriverKycScreen() {
     }
   };
 
+  const completedCount =
+    profile?.kycChecklist.filter((d) => d.status === "APPROVED" || d.status === "PENDING").length ??
+    0;
+  const totalDocs = profile?.kycChecklist.length ?? 7;
+  const progressPct = Math.round((completedCount / Math.max(1, totalDocs)) * 100);
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        <Text style={[styles.title, { color: theme.text.primary }]}>KYC & Vehicle Compliance</Text>
-        <Text style={[styles.sub, { color: theme.text.muted }]}>
-          State-specific driver verification for Lagos (7 docs, ≥1300cc) and Abuja (5 docs).
-        </Text>
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={() => void loadProfile(true)}
+        contentContainerStyle={styles.scroll}
+      >
+        <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
+          <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
+            LAGOS STATE COMPLIANCE
+          </Text>
+          <Text style={[styles.title, { color: theme.text.primary }]}>KYC &amp; Vehicle</Text>
+          <Text style={[styles.sub, { color: theme.text.muted }]}>
+            Mandatory Lagos driver verification (≥1300cc engine &amp; 7 regulatory documents).
+          </Text>
+        </RyvvFadeSlide>
 
         {notice ? (
           <View
@@ -169,180 +212,303 @@ export default function DriverKycScreen() {
           </View>
         ) : null}
 
-        {needsOnboarding ? (
-          <RyvvCard elevated style={styles.formCard}>
-            <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
-              1. Operating City
-            </Text>
-            <View style={styles.chipRow}>
-              {(["lagos", "abuja"] as const).map((slug) => {
-                const active = zoneSlug === slug;
-                return (
-                  <Pressable
-                    key={slug}
-                    onPress={() => setZoneSlug(slug)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.brand.primary : theme.bg.canvas,
-                        borderColor: active ? theme.brand.primary : theme.border.strong
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? theme.text.onBrand : theme.text.primary }
-                      ]}
-                    >
-                      {slug === "lagos" ? "Lagos (≥1300cc)" : "Abuja FCT"}
-                    </Text>
-                  </Pressable>
-                );
-              })}
+        {loadingInitial ? (
+          <View style={{ gap: 12 }}>
+            <View
+              style={[
+                styles.capsule,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, padding: 18, gap: 10 }
+              ]}
+            >
+              <RyvvSkeleton width={140} height={13} borderRadius={6} />
+              <RyvvSkeleton width="75%" height={22} borderRadius={8} />
+              <RyvvSkeleton width="100%" height={8} borderRadius={4} />
             </View>
-
-            <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
-              2. Vehicle Tier
-            </Text>
-            <View style={styles.chipRow}>
-              {(["ECONOMY", "COMFORT", "EXECUTIVE"] as const).map((code) => {
-                const active = categoryCode === code;
-                return (
-                  <Pressable
-                    key={code}
-                    onPress={() => setCategoryCode(code)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active ? theme.brand.primary : theme.bg.canvas,
-                        borderColor: active ? theme.brand.primary : theme.border.strong
-                      }
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.chipText,
-                        { color: active ? theme.text.onBrand : theme.text.primary }
-                      ]}
-                    >
-                      {code === "ECONOMY" ? "RYVV Go" : code}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-
-            <View style={styles.twoCol}>
-              <TextInput
-                value={make}
-                onChangeText={setMake}
-                placeholder="Make (e.g. Toyota)"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-              <TextInput
-                value={model}
-                onChangeText={setModel}
-                placeholder="Model (e.g. Corolla)"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-            </View>
-
-            <View style={styles.twoCol}>
-              <TextInput
-                value={year}
-                onChangeText={setYear}
-                keyboardType="number-pad"
-                placeholder="Year"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-              <TextInput
-                value={color}
-                onChangeText={setColor}
-                placeholder="Color"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-            </View>
-
-            <View style={styles.twoCol}>
-              <TextInput
-                value={plateNumber}
-                onChangeText={setPlateNumber}
-                autoCapitalize="characters"
-                placeholder="Plate Number"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-              <TextInput
-                value={engineCc}
-                onChangeText={setEngineCc}
-                keyboardType="number-pad"
-                placeholder="Engine CC (≥1300)"
-                placeholderTextColor={theme.text.muted}
-                style={[styles.input, { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong, color: theme.text.primary }]}
-              />
-            </View>
-
-            <RyvvButton
-              label="Register Vehicle & Continue"
-              loading={loading}
-              onPress={() => void handleOnboard()}
-            />
-          </RyvvCard>
-        ) : profile ? (
-          <>
-            {/* Registered Vehicle Summary */}
-            <RyvvCard elevated brandBorder style={styles.vehicleCard}>
-              <View style={styles.vehTop}>
-                <View>
-                  <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
-                    {profile.zone?.name ?? "REGISTERED VEHICLE"}
+            {[0, 1, 2].map((i) => (
+              <View
+                key={`kyc-sk-${i}`}
+                style={[
+                  styles.capsule,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, padding: 16 }
+                ]}
+              >
+                <RyvvSkeleton width="65%" height={16} borderRadius={6} />
+              </View>
+            ))}
+          </View>
+        ) : needsOnboarding ? (
+          <RyvvFadeSlide triggerKey={focusTick} delay={100} distance={18}>
+            <View
+              style={[
+                styles.capsule,
+                styles.formCard,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+              ]}
+            >
+              {/* Active Launch City Pill (Lagos-first per client directive) */}
+              <View
+                style={[
+                  styles.cityRow,
+                  {
+                    backgroundColor: isDark ? "rgba(24, 160, 251, 0.12)" : theme.bg.subtleTint,
+                    borderColor: theme.border.brand
+                  }
+                ]}
+              >
+                <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.4} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cityTitle, { color: theme.text.primary }]}>
+                    Lagos Metropolitan Launch
                   </Text>
-                  <Text style={[styles.vehName, { color: theme.text.primary }]}>
-                    {profile.vehicles[0]
-                      ? `${profile.vehicles[0].year} ${profile.vehicles[0].make} ${profile.vehicles[0].model}`
-                      : "Primary Vehicle"}
-                  </Text>
-                  <Text style={[styles.vehMeta, { color: theme.text.muted }]}>
-                    {profile.vehicles[0]?.plateNumber ?? "—"} · {profile.vehicles[0]?.color ?? "—"} ·{" "}
-                    {profile.vehicles[0]?.engineCc ? `${profile.vehicles[0].engineCc}cc` : "Verified"}
+                  <Text style={[styles.citySub, { color: theme.text.muted }]}>
+                    Abuja FCT onboarding opens during Phase 2 expansion
                   </Text>
                 </View>
-                <RyvvBadge
-                  label={profile.driver.status}
-                  tone={profile.driver.status === "APPROVED" ? "success" : "info"}
+              </View>
+
+              <Text style={[styles.sectionLabel, { color: theme.text.secondary }]}>
+                Vehicle category
+              </Text>
+              <RyvvSlidingPillTrack
+                count={VEHICLE_TIERS.length}
+                activeIndex={Math.max(
+                  0,
+                  VEHICLE_TIERS.findIndex((t) => t.code === categoryCode)
+                )}
+                pillBackground={theme.bg.subtleTint}
+                pillBorderColor={theme.border.brand}
+                padding={4}
+                borderRadius={12}
+                style={[
+                  styles.tierTrack,
+                  { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                ]}
+              >
+                {VEHICLE_TIERS.map((tier) => {
+                  const active = categoryCode === tier.code;
+                  return (
+                    <Pressable
+                      key={tier.code}
+                      onPress={() => setCategoryCode(tier.code)}
+                      style={styles.tierBtn}
+                    >
+                      <Text
+                        style={[
+                          styles.tierText,
+                          { color: active ? theme.text.brandAccent : theme.text.secondary }
+                        ]}
+                      >
+                        {tier.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </RyvvSlidingPillTrack>
+
+              <Text style={[styles.sectionLabel, { color: theme.text.secondary }]}>
+                Vehicle details
+              </Text>
+
+              <View style={styles.twoCol}>
+                <TextInput
+                  value={make}
+                  onChangeText={setMake}
+                  placeholder="Make (e.g. Toyota)"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
+                />
+                <TextInput
+                  value={model}
+                  onChangeText={setModel}
+                  placeholder="Model (e.g. Corolla)"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
                 />
               </View>
-            </RyvvCard>
+
+              <View style={styles.twoCol}>
+                <TextInput
+                  value={year}
+                  onChangeText={setYear}
+                  keyboardType="number-pad"
+                  placeholder="Year"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
+                />
+                <TextInput
+                  value={color}
+                  onChangeText={setColor}
+                  placeholder="Color"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
+                />
+              </View>
+
+              <View style={styles.twoCol}>
+                <TextInput
+                  value={plateNumber}
+                  onChangeText={setPlateNumber}
+                  autoCapitalize="characters"
+                  placeholder="Plate Number"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
+                />
+                <TextInput
+                  value={engineCc}
+                  onChangeText={setEngineCc}
+                  keyboardType="number-pad"
+                  placeholder="Engine CC (≥1300)"
+                  placeholderTextColor={theme.text.muted}
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.bg.canvas,
+                      borderColor: theme.border.strong,
+                      color: theme.text.primary
+                    }
+                  ]}
+                />
+              </View>
+
+              <RyvvButton
+                label="Register Vehicle & Continue"
+                loading={submitting}
+                onPress={() => void handleOnboard()}
+              />
+            </View>
+          </RyvvFadeSlide>
+        ) : profile ? (
+          <>
+            {/* Registered Vehicle & Progress Capsule */}
+            <RyvvFadeSlide triggerKey={focusTick} delay={90} distance={18}>
+              <View
+                style={[
+                  styles.capsule,
+                  styles.vehicleCard,
+                  {
+                    backgroundColor: isDark ? "rgba(11, 79, 217, 0.14)" : theme.bg.subtleTint,
+                    borderColor: theme.border.brand
+                  }
+                ]}
+              >
+                <View style={styles.vehTop}>
+                  <RyvvIconBadge tone="brand" size={44}>
+                    <RyvvSteeringIcon size={21} color={theme.brand.velocitySky} />
+                  </RyvvIconBadge>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.microLabel, { color: theme.text.brandAccent }]}>
+                      {profile.zone?.name ?? "LAGOS VEHICLE"}
+                    </Text>
+                    <Text style={[styles.vehName, { color: theme.text.primary }]}>
+                      {profile.vehicles[0]
+                        ? `${profile.vehicles[0].year} ${profile.vehicles[0].make} ${profile.vehicles[0].model}`
+                        : "Primary Vehicle"}
+                    </Text>
+                    <Text style={[styles.vehMeta, { color: theme.text.muted }]}>
+                      {profile.vehicles[0]?.plateNumber ?? "—"} · {profile.vehicles[0]?.color ?? "—"} ·{" "}
+                      {profile.vehicles[0]?.engineCc ? `${profile.vehicles[0].engineCc}cc` : "Verified"}
+                    </Text>
+                  </View>
+                  <RyvvBadge
+                    label={profile.driver.status}
+                    tone={profile.driver.status === "APPROVED" ? "success" : "info"}
+                  />
+                </View>
+
+                <View style={{ gap: 6 }}>
+                  <View style={styles.progressHead}>
+                    <Text style={[styles.progressLabel, { color: theme.text.secondary }]}>
+                      Document checklist
+                    </Text>
+                    <Text style={[styles.progressVal, { color: theme.text.brandAccent }]}>
+                      {completedCount} / {totalDocs} submitted ({progressPct}%)
+                    </Text>
+                  </View>
+                  <View style={[styles.barTrack, { backgroundColor: theme.bg.canvas }]}>
+                    <View
+                      style={[
+                        styles.barFill,
+                        { width: `${progressPct}%`, backgroundColor: theme.brand.velocitySky }
+                      ]}
+                    />
+                  </View>
+                </View>
+              </View>
+            </RyvvFadeSlide>
 
             {/* Dynamic State KYC Document Checklist */}
-            <View style={styles.docsList}>
+            <RyvvFadeSlide triggerKey={focusTick} delay={160} distance={18} style={{ gap: 10 }}>
               <View style={styles.checklistHead}>
-                <ShieldCheck size={16} color={theme.brand.primary} />
-                <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
+                <RyvvKycDocIcon size={18} color={theme.brand.velocitySky} filled />
+                <Text style={[styles.sectionHeading, { color: theme.text.primary }]}>
                   Required Documents ({profile.kycChecklist.length})
                 </Text>
               </View>
 
-              {profile.kycChecklist.map((item) => {
-                const isApproved = item.status === "APPROVED";
-                const tone =
-                  item.status === "APPROVED"
-                    ? "success"
-                    : item.status === "PENDING"
-                      ? "info"
-                      : item.status === "EXPIRED" || item.status === "REJECTED"
-                        ? "danger"
-                        : "warning";
+              <View
+                style={[
+                  styles.capsule,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                {profile.kycChecklist.map((item, idx) => {
+                  const isApproved = item.status === "APPROVED";
+                  const tone =
+                    item.status === "APPROVED"
+                      ? "success"
+                      : item.status === "PENDING"
+                        ? "info"
+                        : item.status === "EXPIRED" || item.status === "REJECTED"
+                          ? "danger"
+                          : "warning";
 
-                return (
-                  <RyvvCard key={item.docType} style={styles.docRow}>
-                    <View style={styles.docInner}>
-                      <View style={{ flex: 1, gap: 4 }}>
+                  return (
+                    <View
+                      key={item.docType}
+                      style={[
+                        styles.docRow,
+                        idx < profile.kycChecklist.length - 1 && {
+                          borderBottomWidth: StyleSheet.hairlineWidth,
+                          borderBottomColor: theme.border.subtle
+                        }
+                      ]}
+                    >
+                      <View style={{ flex: 1, gap: 5 }}>
                         <Text style={[styles.docName, { color: theme.text.primary }]}>
                           {item.docType.replace(/_/g, " ")}
                         </Text>
@@ -352,23 +518,37 @@ export default function DriverKycScreen() {
                       {isApproved ? (
                         <CheckCircle2 size={22} color={theme.semantic.successText} />
                       ) : (
-                        <RyvvButton
-                          label={item.status === "MISSING" ? "Upload" : "Replace"}
-                          variant="secondary"
-                          loading={busyDoc === item.docType}
+                        <RyvvPressableScale
+                          scaleTo={0.94}
+                          disabled={busyDoc !== null}
                           onPress={() => void handleUploadDoc(item.docType)}
-                          leftIcon={<FileUp size={15} color={theme.text.primary} />}
-                          style={styles.uploadBtn}
-                        />
+                          style={[
+                            styles.uploadPill,
+                            {
+                              backgroundColor: theme.bg.subtleTint,
+                              borderColor: theme.border.brand,
+                              opacity: busyDoc === item.docType ? 0.6 : 1
+                            }
+                          ]}
+                        >
+                          <FileUp size={14} color={theme.text.brandAccent} />
+                          <Text style={[styles.uploadLabel, { color: theme.text.brandAccent }]}>
+                            {busyDoc === item.docType
+                              ? "Uploading…"
+                              : item.status === "MISSING"
+                                ? "Upload"
+                                : "Replace"}
+                          </Text>
+                        </RyvvPressableScale>
                       )}
                     </View>
-                  </RyvvCard>
-                );
-              })}
-            </View>
+                  );
+                })}
+              </View>
+            </RyvvFadeSlide>
           </>
         ) : null}
-      </ScrollView>
+      </RyvvPullToRefreshScrollView>
     </SafeAreaView>
   );
 }
@@ -376,49 +556,74 @@ export default function DriverKycScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
-    padding: 16,
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 34,
     gap: 14,
-    maxWidth: 560,
+    maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
-  title: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4 },
-  sub: { fontSize: 13, lineHeight: 19 },
-  notice: { borderWidth: 1, borderRadius: RYVV_RADII.input, padding: 12 },
-  noticeText: { fontSize: 12, fontWeight: "600", lineHeight: 17 },
-  formCard: { borderRadius: RYVV_RADII.container, gap: 12 },
-  sectionTitle: { fontSize: 14, fontWeight: "800" },
-  chipRow: { flexDirection: "row", gap: 8 },
-  chip: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: RYVV_RADII.input,
-    borderWidth: 1,
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.3, marginBottom: 2 },
+  title: { fontSize: 29, fontWeight: "800", letterSpacing: -0.7 },
+  sub: { fontSize: 13.5, lineHeight: 20, marginTop: 3 },
+  notice: { borderRadius: 16, borderWidth: 1, padding: 12 },
+  noticeText: { fontSize: 12.5, fontWeight: "700", lineHeight: 18 },
+  capsule: { borderRadius: 22, borderWidth: 1, overflow: "hidden" },
+  formCard: { padding: 16, gap: 12 },
+  cityRow: {
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    paddingHorizontal: 8
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12
   },
-  chipText: { fontSize: 12, fontWeight: "700" },
-  twoCol: { flexDirection: "row", gap: 8, width: "100%" },
+  cityTitle: { fontSize: 14, fontWeight: "800" },
+  citySub: { fontSize: 11.5, marginTop: 1 },
+  sectionLabel: { fontSize: 13, fontWeight: "700", marginTop: 2 },
+  tierTrack: { borderRadius: 14, borderWidth: 1 },
+  tierBtn: { flex: 1, minHeight: 38, alignItems: "center", justifyContent: "center" },
+  tierText: { fontSize: 13, fontWeight: "700" },
+  twoCol: { flexDirection: "row", gap: 10 },
   input: {
     flex: 1,
-    minWidth: 0,
-    minHeight: 46,
-    borderRadius: RYVV_RADII.input,
+    minHeight: 48,
+    borderRadius: 14,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 14,
+    paddingHorizontal: 13,
+    fontSize: 14.5,
     fontWeight: "600"
   },
-  vehicleCard: { borderRadius: RYVV_RADII.container },
-  vehTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: 10 },
-  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 0.4 },
-  vehName: { fontSize: 18, fontWeight: "800", marginTop: 3 },
+  vehicleCard: { padding: 16, gap: 14 },
+  vehTop: { flexDirection: "row", alignItems: "center", gap: 12 },
+  microLabel: { fontSize: 10.5, fontWeight: "800", letterSpacing: 0.9 },
+  vehName: { fontSize: 16.5, fontWeight: "800", marginTop: 1 },
   vehMeta: { fontSize: 12, marginTop: 2 },
-  docsList: { gap: 10 },
-  checklistHead: { flexDirection: "row", alignItems: "center", gap: 8 },
-  docRow: { padding: 14 },
-  docInner: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
-  docName: { fontSize: 14, fontWeight: "800" },
-  uploadBtn: { minHeight: 40, paddingHorizontal: 14, paddingVertical: 8 }
+  progressHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  progressLabel: { fontSize: 12, fontWeight: "600" },
+  progressVal: { fontSize: 12, fontWeight: "800" },
+  barTrack: { height: 7, borderRadius: 4, overflow: "hidden" },
+  barFill: { height: "100%", borderRadius: 4 },
+  checklistHead: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4 },
+  sectionHeading: { fontSize: 15.5, fontWeight: "800" },
+  docRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 14
+  },
+  docName: { fontSize: 14, fontWeight: "700" },
+  uploadPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8
+  },
+  uploadLabel: { fontSize: 12.5, fontWeight: "800" }
 });

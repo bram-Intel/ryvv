@@ -294,6 +294,56 @@ export function RyvvThemeIcon({ size = 20, color = "#0B4FD9" }: RyvvIconProps) {
   );
 }
 
+/** Precision Navigation Compass Arrow Icon (Driver Cockpit & Turn-by-Turn Nav) */
+export function RyvvNavArrowIcon({ size = 22, color = "#18A0FB", filled }: RyvvIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 3L20 20L12 16.2L4 20L12 3Z"
+        fill={color}
+        fillOpacity={filled ? 0.32 : 0.16}
+        stroke={color}
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      <Path d="M12 3V16.2" stroke={color} strokeWidth="1.6" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+/** Verified KYC Document & Car Badge Icon (Driver Compliance Tab) */
+export function RyvvKycDocIcon({ size = 22, color = "#18A0FB", filled }: RyvvIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="4.5"
+        y="3.5"
+        width="13"
+        height="17"
+        rx="3.2"
+        fill={color}
+        fillOpacity={filled ? 0.24 : 0.12}
+        stroke={color}
+        strokeWidth="1.85"
+      />
+      <Path
+        d="M8 8.5H14M8 12H12.5"
+        stroke={color}
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+      <Circle cx="16.5" cy="16.5" r="4.2" fill={color} />
+      <Path
+        d="M14.7 16.5L15.9 17.7L18.4 15.2"
+        stroke="#FFFFFF"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 /** Trusted Emergency Contacts Duotone Icon (Contact + Protective Shield Pulse) */
 export function RyvvEmergencyContactsIcon({ size = 22, color = "#0B4FD9" }: RyvvIconProps) {
   return (
