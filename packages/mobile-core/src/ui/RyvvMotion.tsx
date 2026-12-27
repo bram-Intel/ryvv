@@ -732,6 +732,71 @@ export function RyvvSlidingPillTrack({
   );
 }
 
+/**
+ * Pillowy, spring-animated RYVV toggle switch (replaces skinny default Android Switch).
+ */
+export function RyvvToggle({
+  value,
+  onValueChange,
+  accessibilityLabel
+}: {
+  value: boolean;
+  onValueChange: (next: boolean) => void;
+  accessibilityLabel?: string;
+}) {
+  const { theme, isDark } = useRyvvTheme();
+  const knob = useRef(new Animated.Value(value ? 1 : 0)).current;
+
+  useEffect(() => {
+    Animated.spring(knob, {
+      toValue: value ? 1 : 0,
+      tension: 180,
+      friction: 15,
+      useNativeDriver: true
+    }).start();
+  }, [knob, value]);
+
+  const translateX = knob.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 20]
+  });
+
+  const handlePress = () => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+    onValueChange(!value);
+  };
+
+  return (
+    <Pressable
+      onPress={handlePress}
+      accessibilityRole="switch"
+      accessibilityState={{ checked: value }}
+      accessibilityLabel={accessibilityLabel}
+      style={[
+        styles.toggleTrack,
+        {
+          backgroundColor: value
+            ? theme.brand.primary
+            : isDark
+              ? "rgba(148, 163, 184, 0.28)"
+              : "#CBD5E1"
+        }
+      ]}
+    >
+      <Animated.View
+        style={[
+          styles.toggleThumb,
+          {
+            transform: [{ translateX }]
+          }
+        ]}
+      />
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   centered: {
     alignItems: "center",
@@ -782,5 +847,23 @@ const styles = StyleSheet.create({
   slidingIndicator: {
     position: "absolute",
     borderWidth: 1
+  },
+  toggleTrack: {
+    width: 52,
+    height: 32,
+    borderRadius: 16,
+    padding: 4,
+    justifyContent: "center"
+  },
+  toggleThumb: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#040814",
+    shadowOpacity: 0.22,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3
   }
 });
