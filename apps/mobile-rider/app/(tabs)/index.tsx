@@ -3,7 +3,6 @@ import {
   Image,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View
@@ -26,6 +25,7 @@ import {
   RyvvIconBadge,
   RyvvPinIcon,
   RyvvPressableScale,
+  RyvvPullToRefreshScrollView,
   RyvvPulseBeacon,
   useRyvvAuth,
   useRyvvTheme,
@@ -51,16 +51,20 @@ export default function RiderHomeHubScreen() {
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoApplied, setPromoApplied] = useState(false);
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
 
   const landmarks = useMemo(() => getCityLandmarks(citySlug), [citySlug]);
 
-  const checkActiveTrip = useCallback(async () => {
+  const checkActiveTrip = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true);
     try {
       const res = await api.getActiveTrip();
       setActiveTrip(res.activeTrip);
     } catch {
       // ignore offline
+    } finally {
+      if (showSpinner) setRefreshing(false);
     }
   }, [api]);
 
@@ -84,9 +88,10 @@ export default function RiderHomeHubScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
-      <ScrollView
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={() => void checkActiveTrip(true)}
         contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
       >
         {/* Active Trip Quick Return Banner */}
         {activeTrip ? (
@@ -298,7 +303,7 @@ export default function RiderHomeHubScreen() {
             </Text>
           </View>
         </View>
-      </ScrollView>
+      </RyvvPullToRefreshScrollView>
 
       {/* Rich Promo Details Bottom Sheet Modal (matching Screenshot 12 in RYVV Electric Blue) */}
       <Modal

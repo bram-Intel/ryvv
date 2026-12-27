@@ -294,6 +294,140 @@ export function RyvvThemeIcon({ size = 20, color = "#0B4FD9" }: RyvvIconProps) {
   );
 }
 
+/** Trusted Emergency Contacts Duotone Icon (Contact + Protective Shield Pulse) */
+export function RyvvEmergencyContactsIcon({ size = 22, color = "#0B4FD9" }: RyvvIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle
+        cx="9.5"
+        cy="8.5"
+        r="3.2"
+        fill={color}
+        fillOpacity={0.22}
+        stroke={color}
+        strokeWidth="1.8"
+      />
+      <Path
+        d="M3.8 18.8C4.4 15.6 6.7 13.8 9.5 13.8C11.1 13.8 12.5 14.3 13.5 15.2"
+        stroke={color}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+      <Path
+        d="M17.4 11.2L21 12.6V15.8C21 18.1 19.4 19.9 17.4 20.6C15.4 19.9 13.8 18.1 13.8 15.8V12.6L17.4 11.2Z"
+        fill={color}
+        fillOpacity={0.22}
+        stroke={color}
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M17.4 14.2V17.4M15.8 15.8H19"
+        stroke={color}
+        strokeWidth="1.65"
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+/** Minimalist RYVV Velocity "R" Crest Mark (for elastic pull-to-refresh & loaders) */
+export function RyvvVelocityMark({ size = 32, color = "#18A0FB" }: RyvvIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 36 36" fill="none">
+      <Path
+        d="M8 29L13.5 7H22.8C27.2 7 29.8 9.4 29.1 13.4C28.5 16.5 26.3 18.4 23.2 19.2L28 29H22.2L18 20H14.8L12.7 29H8ZM15.8 15.6H21.2C23.1 15.6 24.3 14.7 24.6 13.2C24.9 11.7 23.9 10.9 22 10.9H16.9L15.8 15.6Z"
+        fill={color}
+      />
+      <Path
+        d="M5.5 22.5H12.5"
+        stroke={color}
+        strokeOpacity={0.65}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+      />
+      <Path
+        d="M3.5 26.8H9.5"
+        stroke={color}
+        strokeOpacity={0.35}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+/** Razor-Sharp Vector Empty Receipt Emblem (zero dark-mode pixel fringe!) */
+export function RyvvEmptyReceiptArt({ size = 128 }: { size?: number }) {
+  const { theme, isDark } = useRyvvTheme();
+  const cardBg = isDark ? "#121E36" : "#FFFFFF";
+  const backCardBg = isDark ? "#0D172B" : "#EDF3FF";
+  const borderCol = isDark ? "rgba(56, 189, 248, 0.28)" : "rgba(11, 79, 217, 0.16)";
+  const lineMuted = isDark ? "rgba(148, 163, 184, 0.26)" : "#DBE6FA";
+
+  return (
+    <Svg width={size} height={size} viewBox="0 0 140 140" fill="none">
+      {/* Ambient soft electric glow */}
+      <Circle
+        cx="70"
+        cy="70"
+        r="56"
+        fill={theme.brand.velocitySky}
+        fillOpacity={isDark ? 0.09 : 0.07}
+      />
+      {/* Back tilted receipt shadow card */}
+      <Path
+        d="M39 30C39 26.7 41.7 24 45 24H93C96.3 24 99 26.7 99 30V108L91 102L83 108L75 102L67 108L59 102L51 108L43 102L39 105V30Z"
+        fill={backCardBg}
+        stroke={borderCol}
+        strokeWidth="1.2"
+        transform="rotate(-5 70 70)"
+      />
+      {/* Main front crisp receipt card */}
+      <Path
+        d="M42 26C42 22.7 44.7 20 48 20H96C99.3 20 102 22.7 102 26V110L95 104.5L88 110L81 104.5L74 110L67 104.5L60 110L53 104.5L46 110L42 106.5V26Z"
+        fill={cardBg}
+        stroke={borderCol}
+        strokeWidth="1.5"
+      />
+      {/* Header Electric Blue Accent Bar */}
+      <Rect x="52" y="33" width="24" height="6" rx="3" fill={theme.brand.velocitySky} />
+      <Circle cx="90" cy="36" r="4" fill={theme.brand.gradientFrom} fillOpacity={0.28} />
+      <Circle cx="90" cy="36" r="2" fill={theme.brand.velocitySky} />
+
+      {/* Dashed divider */}
+      <Path
+        d="M52 49H92"
+        stroke={borderCol}
+        strokeWidth="1.3"
+        strokeDasharray="3 3"
+        strokeLinecap="round"
+      />
+
+      {/* Receipt line rows */}
+      <Rect x="52" y="58" width="28" height="4.5" rx="2.25" fill={lineMuted} />
+      <Rect x="84" y="58" width="8" height="4.5" rx="2.25" fill={lineMuted} />
+
+      <Rect x="52" y="69" width="22" height="4.5" rx="2.25" fill={lineMuted} />
+      <Rect x="82" y="69" width="10" height="4.5" rx="2.25" fill={lineMuted} />
+
+      <Rect x="52" y="80" width="26" height="4.5" rx="2.25" fill={lineMuted} />
+      <Rect x="80" y="80" width="12" height="4.5" rx="2.25" fill={theme.brand.velocitySky} />
+
+      {/* Bottom Total Bar */}
+      <Rect
+        x="52"
+        y="91"
+        width="40"
+        height="5.5"
+        rx="2.75"
+        fill={theme.brand.gradientFrom}
+        fillOpacity={isDark ? 0.35 : 0.16}
+      />
+    </Svg>
+  );
+}
+
 const styles = StyleSheet.create({
   badge: {
     borderWidth: 1,

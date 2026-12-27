@@ -192,6 +192,24 @@ export default function RiderAccountHubScreen() {
             ]}
           >
             <Pressable
+              onPress={() => router.push("/safety")}
+              style={[styles.menuRow, { borderBottomColor: theme.border.subtle }]}
+            >
+              <RyvvIconBadge tone="brand">
+                <RyvvShieldIcon size={19} color={theme.brand.velocitySky} />
+              </RyvvIconBadge>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.menuLabel, { color: theme.text.primary }]}>
+                  Safety &amp; Emergency
+                </Text>
+                <Text style={[styles.menuHint, { color: theme.text.muted }]}>
+                  Trusted contacts, Call 112 &amp; protection center
+                </Text>
+              </View>
+              <ChevronRight size={17} color={theme.text.muted} />
+            </Pressable>
+
+            <Pressable
               onPress={() => router.push("/settings")}
               style={[styles.menuRow, { borderBottomColor: theme.border.subtle }]}
             >

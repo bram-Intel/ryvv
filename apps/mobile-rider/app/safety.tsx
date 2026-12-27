@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { ArrowLeft, MessageSquare, PhoneCall, Users, X } from "lucide-react-native";
+import { ArrowLeft, X } from "lucide-react-native";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   AccidentGuideBadge,
@@ -10,12 +10,18 @@ import {
   LiveShareBadge,
   PrivacyPinBadge,
   RyvvButton,
+  RyvvEmergencyContactsIcon,
+  RyvvFadeSlide,
+  RyvvIconBadge,
+  RyvvPressableScale,
+  RyvvSosBeaconIcon,
+  RyvvSupportIcon,
   SafetyShieldBadge,
   useRyvvTheme
 } from "@ryvv/mobile-core";
 
 export default function RiderSafetyHubScreen() {
-  const { theme } = useRyvvTheme();
+  const { theme, isDark } = useRyvvTheme();
   const router = useRouter();
   const [contactsModal, setContactsModal] = useState(false);
   const [contactName, setContactName] = useState("");
@@ -53,49 +59,89 @@ export default function RiderSafetyHubScreen() {
           <Pressable
             onPress={() => router.back()}
             accessibilityLabel="Back"
-            style={styles.backBtn}
+            style={[
+              styles.backBtn,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+            ]}
           >
-            <ArrowLeft size={22} color={theme.text.primary} />
+            <ArrowLeft size={19} color={theme.text.primary} />
           </Pressable>
           <Text style={[styles.navTitle, { color: theme.text.primary }]}>Safety</Text>
-          <View style={styles.backBtn} />
+          <View style={{ width: 42 }} />
         </View>
 
-        {/* Top 2 Quick Action Tiles (matching Screenshot 3) */}
-        <View style={styles.topActions}>
-          <Pressable
+        {/* Top 2 Quick Action Tiles with Bespoke RYVV Duotone Badges */}
+        <RyvvFadeSlide delay={90} distance={18} style={styles.topActions}>
+          <RyvvPressableScale
+            containerStyle={{ flex: 1 }}
+            scaleTo={0.96}
             onPress={() => router.push("/support")}
             style={[
               styles.topTile,
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <MessageSquare size={22} color={theme.text.primary} />
-            <Text style={[styles.topTileText, { color: theme.text.primary }]}>Support</Text>
-          </Pressable>
+            <RyvvIconBadge tone="brand" size={46}>
+              <RyvvSupportIcon size={23} color={theme.brand.velocitySky} />
+            </RyvvIconBadge>
+            <View style={{ alignItems: "center", gap: 2 }}>
+              <Text style={[styles.topTileText, { color: theme.text.primary }]}>Support</Text>
+              <Text style={[styles.topTileSub, { color: theme.text.muted }]}>
+                Safety &amp; trip help
+              </Text>
+            </View>
+          </RyvvPressableScale>
 
-          <Pressable
+          <RyvvPressableScale
+            containerStyle={{ flex: 1 }}
+            scaleTo={0.96}
             onPress={() => setContactsModal(true)}
             style={[
               styles.topTile,
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <Users size={22} color={theme.text.primary} />
-            <Text style={[styles.topTileText, { color: theme.text.primary }]}>
-              Emergency contacts
-            </Text>
-          </Pressable>
-        </View>
+            <RyvvIconBadge tone="success" size={46}>
+              <RyvvEmergencyContactsIcon size={23} color={theme.semantic.successText} />
+            </RyvvIconBadge>
+            <View style={{ alignItems: "center", gap: 2 }}>
+              <Text style={[styles.topTileText, { color: theme.text.primary }]}>
+                Emergency contacts
+              </Text>
+              <Text style={[styles.topTileSub, { color: theme.text.muted }]}>
+                {savedContact ? "1 contact saved" : "Add trusted family"}
+              </Text>
+            </View>
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
 
-        {/* Prominent Call 112 Action */}
-        <Pressable
-          onPress={() => void Linking.openURL("tel:112")}
-          style={styles.callEmergencyBtn}
-        >
-          <PhoneCall size={20} color="#071430" />
-          <Text style={styles.callEmergencyText}>Call 112</Text>
-        </Pressable>
+        {/* Profound Call 112 Emergency Action */}
+        <RyvvFadeSlide delay={160} distance={18}>
+          <RyvvPressableScale
+            haptic="light"
+            scaleTo={0.97}
+            onPress={() => void Linking.openURL("tel:112")}
+            style={[
+              styles.callEmergencyBtn,
+              {
+                backgroundColor: isDark ? "#2A1219" : "#FEF2F2",
+                borderColor: isDark ? "rgba(248, 113, 113, 0.48)" : "#FCA5A5"
+              }
+            ]}
+          >
+            <View style={styles.sosBeaconCircle}>
+              <RyvvSosBeaconIcon size={21} color="#FFFFFF" />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.callEmergencyText, { color: theme.semantic.dangerText }]}>
+                Call 112 Emergency
+              </Text>
+              <Text style={[styles.callEmergencySub, { color: theme.text.muted }]}>
+                Direct Nigeria emergency response hotline
+              </Text>
+            </View>
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
 
         {savedContact ? (
           <View
@@ -114,24 +160,32 @@ export default function RiderSafetyHubScreen() {
         ) : null}
 
         {/* "How you're protected" 2-Column Editorial Grid */}
-        <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
-          How you&apos;re protected
-        </Text>
+        <RyvvFadeSlide delay={220} distance={16}>
+          <Text style={[styles.sectionTitle, { color: theme.text.primary }]}>
+            How you&apos;re protected
+          </Text>
+        </RyvvFadeSlide>
 
         <View style={styles.grid}>
-          {protectionTiles.map(({ title, Badge }) => (
-            <View
+          {protectionTiles.map(({ title, Badge }, idx) => (
+            <RyvvFadeSlide
               key={title}
-              style={[
-                styles.gridCard,
-                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-              ]}
+              delay={250 + idx * 55}
+              distance={18}
+              style={styles.gridItemWrap}
             >
-              <Text style={[styles.gridTitle, { color: theme.text.primary }]}>{title}</Text>
-              <View style={styles.badgeCorner}>
-                <Badge size={62} />
+              <View
+                style={[
+                  styles.gridCard,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <Text style={[styles.gridTitle, { color: theme.text.primary }]}>{title}</Text>
+                <View style={styles.badgeCorner}>
+                  <Badge size={62} />
+                </View>
               </View>
-            </View>
+            </RyvvFadeSlide>
           ))}
         </View>
       </ScrollView>
@@ -193,6 +247,7 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
     paddingHorizontal: 18,
+    paddingTop: 10,
     paddingBottom: 32,
     gap: 16,
     maxWidth: 540,
@@ -203,32 +258,50 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    height: 52
+    height: 48
   },
-  backBtn: { width: 44, height: 44, justifyContent: "center" },
+  backBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   navTitle: { fontSize: 18, fontWeight: "800" },
   topActions: { flexDirection: "row", gap: 12 },
   topTile: {
-    flex: 1,
-    minHeight: 102,
-    borderRadius: RYVV_RADII.card,
+    minHeight: 118,
+    borderRadius: 20,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
     gap: 10,
-    padding: 14
+    paddingHorizontal: 12,
+    paddingVertical: 14
   },
-  topTileText: { fontSize: 14, fontWeight: "700", textAlign: "center" },
+  topTileText: { fontSize: 14, fontWeight: "800", textAlign: "center" },
+  topTileSub: { fontSize: 11.5, fontWeight: "500", textAlign: "center" },
   callEmergencyBtn: {
-    minHeight: 56,
-    borderRadius: RYVV_RADII.card,
-    backgroundColor: "#FF6B70",
+    minHeight: 62,
+    borderRadius: 20,
+    borderWidth: 1,
     flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
-    gap: 10
+    gap: 13,
+    paddingHorizontal: 14,
+    paddingVertical: 10
   },
-  callEmergencyText: { fontSize: 17, fontWeight: "800", color: "#071430" },
+  sosBeaconCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    backgroundColor: "#E11D48",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  callEmergencyText: { fontSize: 16, fontWeight: "800" },
+  callEmergencySub: { fontSize: 12, marginTop: 1 },
   savedBox: {
     borderRadius: RYVV_RADII.card,
     borderWidth: 1,
@@ -238,10 +311,10 @@ const styles = StyleSheet.create({
   savedPhone: { fontSize: 13, marginTop: 2 },
   sectionTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4, marginTop: 6 },
   grid: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
+  gridItemWrap: { width: "47.8%" },
   gridCard: {
-    width: "47.8%",
     minHeight: 136,
-    borderRadius: RYVV_RADII.card,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 14,
     justifyContent: "space-between"
@@ -250,20 +323,25 @@ const styles = StyleSheet.create({
   badgeCorner: { alignItems: "flex-end", marginTop: 6 },
   modalBg: {
     flex: 1,
-    backgroundColor: "rgba(4,8,20,0.6)",
+    backgroundColor: "rgba(4, 8, 20, 0.6)",
     justifyContent: "flex-end"
   },
   modalCard: {
-    borderTopLeftRadius: RYVV_RADII.container,
-    borderTopRightRadius: RYVV_RADII.container,
-    padding: 22,
-    gap: 12
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    padding: 20,
+    paddingBottom: 34,
+    gap: 14
   },
-  modalHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  modalHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between"
+  },
   modalTitle: { fontSize: 18, fontWeight: "800" },
   input: {
-    minHeight: 50,
-    borderRadius: RYVV_RADII.input,
+    height: 52,
+    borderRadius: 14,
     borderWidth: 1,
     paddingHorizontal: 14,
     fontSize: 15,

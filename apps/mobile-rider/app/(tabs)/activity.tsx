@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Image,
   Pressable,
-  RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   View
@@ -14,15 +12,17 @@ import { formatNgnFromKobo } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   RyvvButton,
+  RyvvEmptyReceiptArt,
   RyvvFadeSlide,
   RyvvPressableScale,
+  RyvvPullToRefreshScrollView,
   RyvvSkeleton,
   RyvvSlidingPillTrack,
   useRyvvAuth,
   useRyvvTheme,
   type TripRecord
 } from "@ryvv/mobile-core";
-import { RIDER_FLEET_ICONS, RIDER_ILLUSTRATIONS } from "../../src/assets";
+import { RIDER_FLEET_ICONS } from "../../src/assets";
 
 type FilterTab = "ALL" | "RIDE" | "DELIVERY";
 
@@ -92,12 +92,10 @@ export default function RiderActivityScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
-      <ScrollView
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={() => void loadHistory(true)}
         contentContainerStyle={styles.scroll}
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => void loadHistory(true)} />
-        }
       >
         <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
           <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>TRIP LEDGER</Text>
@@ -163,11 +161,9 @@ export default function RiderActivityScreen() {
           </View>
         ) : filtered.length === 0 ? (
           <RyvvFadeSlide triggerKey={`${focusTick}-${filter}`} delay={80} distance={20} style={styles.emptyStage}>
-            <Image
-              source={RIDER_ILLUSTRATIONS.emptyReceipt}
-              style={styles.receiptImg}
-              resizeMode="contain"
-            />
+            <View style={styles.receiptArtWrap}>
+              <RyvvEmptyReceiptArt size={136} />
+            </View>
             <Text style={[styles.emptyTitle, { color: theme.text.primary }]}>
               {filter === "DELIVERY" ? "RYVV Delivery launching soon" : "No past activity yet"}
             </Text>
@@ -266,7 +262,7 @@ export default function RiderActivityScreen() {
             })}
           </View>
         )}
-      </ScrollView>
+      </RyvvPullToRefreshScrollView>
     </SafeAreaView>
   );
 }
@@ -303,7 +299,7 @@ const styles = StyleSheet.create({
     paddingVertical: 48,
     gap: 10
   },
-  receiptImg: { width: 130, height: 130, marginBottom: 6 },
+  receiptArtWrap: { marginBottom: 6, alignItems: "center", justifyContent: "center" },
   emptyTitle: { fontSize: 20, fontWeight: "800" },
   emptySub: { fontSize: 14, textAlign: "center", lineHeight: 20, maxWidth: 280 },
   emptyCta: { width: "100%", marginTop: 18 },

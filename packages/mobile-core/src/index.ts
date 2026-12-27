@@ -12,4 +12,5 @@ export * from "./ui/RyvvIcons";
 export * from "./ui/RyvvInteractiveMap";
 export * from "./ui/RyvvMotion";
 export * from "./ui/RyvvOtpAuthScreen";
+export * from "./ui/RyvvPullToRefresh";
 export * from "./ui/RyvvSafetyBadges";
