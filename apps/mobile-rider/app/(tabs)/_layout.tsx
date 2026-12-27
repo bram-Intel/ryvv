@@ -1,5 +1,7 @@
+import { useEffect, useRef } from "react";
 import { Redirect, Tabs } from "expo-router";
-import { StyleSheet, View } from "react-native";
+import { Animated, Platform, StyleSheet, View } from "react-native";
+import * as Haptics from "expo-haptics";
 import {
   RyvvAccountIcon,
   RyvvActivityIcon,
@@ -17,15 +19,38 @@ function TabGlyph({
   accent: string;
   children: React.ReactNode;
 }) {
+  const iconScale = useRef(new Animated.Value(focused ? 1.08 : 1)).current;
+  const barScale = useRef(new Animated.Value(focused ? 1 : 0.01)).current;
+
+  useEffect(() => {
+    Animated.parallel([
+      Animated.spring(iconScale, {
+        toValue: focused ? 1.08 : 1,
+        tension: 220,
+        friction: 14,
+        useNativeDriver: true
+      }),
+      Animated.spring(barScale, {
+        toValue: focused ? 1 : 0.01,
+        tension: 180,
+        friction: 15,
+        useNativeDriver: true
+      })
+    ]).start();
+  }, [barScale, focused, iconScale]);
+
   return (
     <View style={styles.tabWrap}>
-      <View
+      <Animated.View
         style={[
           styles.activeDot,
-          { backgroundColor: focused ? accent : "transparent" }
+          {
+            backgroundColor: focused ? accent : "transparent",
+            transform: [{ scaleX: barScale }]
+          }
         ]}
       />
-      {children}
+      <Animated.View style={{ transform: [{ scale: iconScale }] }}>{children}</Animated.View>
     </View>
   );
 }
@@ -37,6 +62,12 @@ export default function RiderTabsLayout() {
   if (!bootstrapping && !session) {
     return <Redirect href="/onboarding" />;
   }
+
+  const fireTabHaptic = () => {
+    if (Platform.OS !== "web") {
+      void Haptics.selectionAsync().catch(() => undefined);
+    }
+  };
 
   return (
     <Tabs
@@ -63,6 +94,9 @@ export default function RiderTabsLayout() {
           lineHeight: 15,
           marginBottom: 2
         }
+      }}
+      screenListeners={{
+        tabPress: fireTabHaptic
       }}
     >
       <Tabs.Screen
@@ -120,7 +154,7 @@ const styles = StyleSheet.create({
     gap: 3
   },
   activeDot: {
-    width: 18,
+    width: 20,
     height: 3,
     borderRadius: 2
   }

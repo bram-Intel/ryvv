@@ -1,6 +1,7 @@
-import React, { useId, useState } from "react";
+import React, { useId, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Animated,
   Platform,
   Pressable,
   StyleSheet,
@@ -42,9 +43,19 @@ export function RyvvButton({
   const rawId = useId();
   const gradientId = `ryvv-btn-grad-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [boxSize, setBoxSize] = useState<{ width: number; height: number } | null>(null);
+  const pressScale = useRef(new Animated.Value(1)).current;
 
   const isDisabled = disabled || loading;
   const isPrimary = variant === "primary";
+
+  const animatePress = (toValue: number) => {
+    Animated.spring(pressScale, {
+      toValue,
+      tension: 260,
+      friction: 18,
+      useNativeDriver: true
+    }).start();
+  };
 
   const handleLayout = (event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -88,68 +99,73 @@ export function RyvvButton({
         : theme.text.brandAccent;
 
   return (
-    <Pressable
-      onPress={handlePress}
-      onLayout={isPrimary ? handleLayout : undefined}
-      disabled={isDisabled}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel ?? label}
-      style={({ pressed }) => [
-        styles.outer,
-        isPrimary && {
-          shadowColor: theme.brand.gradientFrom,
-          shadowOpacity: 0.28,
-          shadowRadius: 12,
-          shadowOffset: { width: 0, height: 5 },
-          elevation: 5
-        },
-        {
-          backgroundColor: bg,
-          borderColor,
-          borderWidth: variant === "secondary" ? 1 : 0,
-          opacity: isDisabled ? 0.52 : pressed ? 0.88 : 1,
-          borderRadius: isPrimary ? RYVV_RADII.pill : RYVV_RADII.input
-        },
-        style
-      ]}
-    >
-      {isPrimary && boxSize ? (
-        <Svg
-          pointerEvents="none"
-          width={Math.ceil(boxSize.width)}
-          height={Math.ceil(boxSize.height)}
-          style={styles.gradientFill}
-        >
-          <Defs>
-            <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor={theme.brand.gradientFrom} />
-              <Stop offset="100%" stopColor={theme.brand.gradientTo} />
-            </LinearGradient>
-          </Defs>
-          <Rect
-            x="0"
-            y="0"
+    <Animated.View style={[{ transform: [{ scale: pressScale }] }, style]}>
+      <Pressable
+        onPress={handlePress}
+        onPressIn={() => {
+          if (!isDisabled) animatePress(0.968);
+        }}
+        onPressOut={() => animatePress(1)}
+        onLayout={isPrimary ? handleLayout : undefined}
+        disabled={isDisabled}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel ?? label}
+        style={({ pressed }) => [
+          styles.outer,
+          isPrimary && {
+            shadowColor: theme.brand.gradientFrom,
+            shadowOpacity: pressed ? 0.16 : 0.28,
+            shadowRadius: 12,
+            shadowOffset: { width: 0, height: 5 },
+            elevation: 5
+          },
+          {
+            backgroundColor: bg,
+            borderColor,
+            borderWidth: variant === "secondary" ? 1 : 0,
+            opacity: isDisabled ? 0.52 : pressed ? 0.92 : 1,
+            borderRadius: isPrimary ? RYVV_RADII.pill : RYVV_RADII.input
+          }
+        ]}
+      >
+        {isPrimary && boxSize ? (
+          <Svg
+            pointerEvents="none"
             width={Math.ceil(boxSize.width)}
             height={Math.ceil(boxSize.height)}
-            fill={`url(#${gradientId})`}
-          />
-        </Svg>
-      ) : null}
+            style={styles.gradientFill}
+          >
+            <Defs>
+              <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+                <Stop offset="0%" stopColor={theme.brand.gradientFrom} />
+                <Stop offset="100%" stopColor={theme.brand.gradientTo} />
+              </LinearGradient>
+            </Defs>
+            <Rect
+              x="0"
+              y="0"
+              width={Math.ceil(boxSize.width)}
+              height={Math.ceil(boxSize.height)}
+              fill={`url(#${gradientId})`}
+            />
+          </Svg>
+        ) : null}
 
-      <View style={styles.content}>
-        {loading ? (
-          <ActivityIndicator size="small" color={textColor} />
-        ) : (
-          <>
-            {leftIcon}
-            <Text style={[styles.label, { color: textColor }]} numberOfLines={1}>
-              {label}
-            </Text>
-            {rightIcon}
-          </>
-        )}
-      </View>
-    </Pressable>
+        <View style={styles.content}>
+          {loading ? (
+            <ActivityIndicator size="small" color={textColor} />
+          ) : (
+            <>
+              {leftIcon}
+              <Text style={[styles.label, { color: textColor }]} numberOfLines={1}>
+                {label}
+              </Text>
+              {rightIcon}
+            </>
+          )}
+        </View>
+      </Pressable>
+    </Animated.View>
   );
 }
 

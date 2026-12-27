@@ -10,5 +10,6 @@ export * from "./ui/RyvvCard";
 export * from "./ui/RyvvCityMapPreview";
 export * from "./ui/RyvvIcons";
 export * from "./ui/RyvvInteractiveMap";
+export * from "./ui/RyvvMotion";
 export * from "./ui/RyvvOtpAuthScreen";
 export * from "./ui/RyvvSafetyBadges";

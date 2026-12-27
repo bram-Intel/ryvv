@@ -16,6 +16,7 @@ import {
 } from "lucide-react-native";
 import {
   RyvvIconBadge,
+  RyvvSlidingPillTrack,
   RyvvThemeIcon,
   useRyvvAuth,
   useRyvvTheme,
@@ -103,7 +104,16 @@ export default function RiderAppSettingsScreen() {
                 </View>
               </View>
 
-              <View
+              <RyvvSlidingPillTrack
+                count={APPEARANCE_OPTIONS.length}
+                activeIndex={Math.max(
+                  0,
+                  APPEARANCE_OPTIONS.findIndex((o) => o.id === preference)
+                )}
+                pillBackground={theme.bg.subtleTint}
+                pillBorderColor={theme.border.brand}
+                padding={4}
+                borderRadius={11}
                 style={[
                   styles.segmentedTrack,
                   { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
@@ -115,14 +125,7 @@ export default function RiderAppSettingsScreen() {
                     <Pressable
                       key={opt.id}
                       onPress={() => setPreference(opt.id)}
-                      style={[
-                        styles.segmentBtn,
-                        active && {
-                          backgroundColor: theme.bg.subtleTint,
-                          borderColor: theme.border.brand,
-                          borderWidth: 1
-                        }
-                      ]}
+                      style={styles.segmentBtn}
                     >
                       <Text
                         style={[
@@ -135,7 +138,7 @@ export default function RiderAppSettingsScreen() {
                     </Pressable>
                   );
                 })}
-              </View>
+              </RyvvSlidingPillTrack>
             </View>
 
             <View style={[styles.row, { borderBottomColor: theme.border.subtle }]}>
@@ -330,8 +333,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     padding: 4,
     borderRadius: 14,
-    borderWidth: 1,
-    gap: 4
+    borderWidth: 1
   },
   segmentBtn: {
     flex: 1,

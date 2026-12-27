@@ -38,10 +38,16 @@ import {
   RyvvButton,
   RyvvCardWaveIcon,
   RyvvCashIcon,
+  RyvvFadeSlide,
   RyvvIconBadge,
   RyvvInteractiveMap,
+  RyvvPressableScale,
+  RyvvPulseBeacon,
   RyvvRadarShareIcon,
+  RyvvScanBar,
+  RyvvSlidingPillTrack,
   RyvvSosBeaconIcon,
+  RyvvValuePop,
   useRyvvAuth,
   useRyvvTheme,
   type CachedPlaceResult,
@@ -486,16 +492,15 @@ export default function RiderMapBookingScreen() {
           ) : null}
 
           {activeTrip ? (
-            <View style={styles.activeBody}>
+            <RyvvFadeSlide key={`active-${activeTrip.status}`} distance={12} duration={300} style={styles.activeBody}>
               {/* Live Radar Status Strip */}
               <View style={styles.activeTop}>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={styles.livePillRow}>
-                    <View
-                      style={[
-                        styles.radarDot,
-                        { backgroundColor: theme.brand.velocitySky }
-                      ]}
+                    <RyvvPulseBeacon
+                      color={theme.brand.velocitySky}
+                      size={8}
+                      ringScale={2.6}
                     />
                     <Text style={[styles.liveEyebrow, { color: theme.text.brandAccent }]}>
                       {activeTrip.status === "BIDDING_OPEN"
@@ -561,6 +566,17 @@ export default function RiderMapBookingScreen() {
                 </View>
               ) : null}
 
+              {activeTrip.status === "BIDDING_OPEN" ||
+              activeTrip.status === "REQUESTED" ||
+              activeTrip.status === "DISPATCHING" ||
+              activeTrip.status === "REDISPATCHING" ? (
+                <RyvvScanBar
+                  color={theme.brand.velocitySky}
+                  trackColor={theme.bg.subtleTint}
+                  height={3}
+                />
+              ) : null}
+
               {activeTrip.status === "BIDDING_OPEN" ? (
                 <View style={styles.offersList}>
                   {incomingOffers.length === 0 ? (
@@ -608,7 +624,8 @@ export default function RiderMapBookingScreen() {
 
               {/* Profound, Deliberate RYVV Safety Console (Share Live Route + Emergency SOS) */}
               <View style={styles.safetyDock}>
-                <Pressable
+                <RyvvPressableScale
+                  containerStyle={{ flex: 1 }}
                   onPress={() => void handleShareTrip()}
                   style={[
                     styles.shareTile,
@@ -629,9 +646,10 @@ export default function RiderMapBookingScreen() {
                       WhatsApp tracking link
                     </Text>
                   </View>
-                </Pressable>
+                </RyvvPressableScale>
 
-                <Pressable
+                <RyvvPressableScale
+                  haptic="light"
                   onPress={handleSos}
                   accessibilityRole="button"
                   accessibilityLabel="Trigger Emergency SOS"
@@ -652,7 +670,7 @@ export default function RiderMapBookingScreen() {
                     </Text>
                     <Text style={[styles.sosSub, { color: theme.text.muted }]}>Alert Ops</Text>
                   </View>
-                </Pressable>
+                </RyvvPressableScale>
               </View>
 
               {activeTrip.paymentMethod === "CARD" &&
@@ -681,16 +699,18 @@ export default function RiderMapBookingScreen() {
                   </Text>
                 </Pressable>
               ) : null}
-            </View>
+            </RyvvFadeSlide>
           ) : (
-            <>
-              {/* 3-Column Equal-Width Vehicle Grid — ALL 3 cars visible with ZERO horizontal scroll! */}
+            <RyvvFadeSlide key="configure-ride" distance={10} duration={280} style={{ gap: 12 }}>
+              {/* 3-Column Equal-Width Vehicle Grid — Tactile Spring Cards with ZERO scroll */}
               <View style={styles.tierGrid}>
                 {(estimate?.estimates ?? []).slice(0, 3).map((tier) => {
                   const active = tier.categoryId === selectedTier?.categoryId;
                   return (
-                    <Pressable
+                    <RyvvPressableScale
                       key={tier.categoryId}
+                      containerStyle={{ flex: 1 }}
+                      scaleTo={0.95}
                       onPress={() => {
                         setSelectedCategoryId(tier.categoryId);
                         setProposedFareKobo(tier.recommendedFareKobo);
@@ -711,11 +731,13 @@ export default function RiderMapBookingScreen() {
                           }
                         ]}
                       />
-                      <Image
-                        source={getFleetIconForCode(tier.code)}
-                        style={styles.tierThumb}
-                        resizeMode="contain"
-                      />
+                      <RyvvValuePop triggerKey={active ? "on" : "off"}>
+                        <Image
+                          source={getFleetIconForCode(tier.code)}
+                          style={styles.tierThumb}
+                          resizeMode="contain"
+                        />
+                      </RyvvValuePop>
                       <Text
                         numberOfLines={1}
                         style={[
@@ -731,13 +753,14 @@ export default function RiderMapBookingScreen() {
                       >
                         {formatNgnFromKobo(tier.recommendedFareKobo)}
                       </Text>
-                    </Pressable>
+                    </RyvvPressableScale>
                   );
                 })}
               </View>
 
               {/* Sculpted Destination Bar */}
-              <Pressable
+              <RyvvPressableScale
+                scaleTo={0.985}
                 onPress={() => setPickerTarget("dropoff")}
                 style={[
                   styles.whereInput,
@@ -767,9 +790,9 @@ export default function RiderMapBookingScreen() {
                     </Text>
                   </View>
                 ) : null}
-              </Pressable>
+              </RyvvPressableScale>
 
-              {/* Pristine Symmetric Fair-Offer Dial (Bidding mode) */}
+              {/* Pristine Symmetric Fair-Offer Dial with Micro-Pop Number Physics */}
               {isBidding && selectedTier ? (
                 <View
                   style={[
@@ -777,8 +800,9 @@ export default function RiderMapBookingScreen() {
                     { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                   ]}
                 >
-                  <Pressable
+                  <RyvvPressableScale
                     disabled={atBidFloor}
+                    scaleTo={0.92}
                     onPress={() =>
                       setProposedFareKobo((p) =>
                         Math.max(selectedTier.minBidFareKobo, p - BID_STEP_KOBO)
@@ -796,18 +820,21 @@ export default function RiderMapBookingScreen() {
                   >
                     <Minus size={14} color={theme.text.primary} />
                     <Text style={[styles.dialStepLabel, { color: theme.text.primary }]}>₦200</Text>
-                  </Pressable>
+                  </RyvvPressableScale>
 
                   <View style={styles.offerCenter}>
                     <Text style={[styles.offerCaption, { color: theme.text.muted }]}>
                       YOUR FAIR OFFER
                     </Text>
-                    <Text style={[styles.offerNum, { color: theme.text.primary }]}>
-                      {formatNgnFromKobo(proposedFareKobo)}
-                    </Text>
+                    <RyvvValuePop triggerKey={proposedFareKobo}>
+                      <Text style={[styles.offerNum, { color: theme.text.primary }]}>
+                        {formatNgnFromKobo(proposedFareKobo)}
+                      </Text>
+                    </RyvvValuePop>
                   </View>
 
-                  <Pressable
+                  <RyvvPressableScale
+                    scaleTo={0.92}
                     onPress={() => setProposedFareKobo((p) => p + BID_STEP_KOBO)}
                     accessibilityLabel="Increase offer by 200 Naira"
                     style={[
@@ -822,12 +849,18 @@ export default function RiderMapBookingScreen() {
                     <Text style={[styles.dialStepLabel, { color: theme.text.brandAccent }]}>
                       ₦200
                     </Text>
-                  </Pressable>
+                  </RyvvPressableScale>
                 </View>
               ) : null}
 
-              {/* Unmistakable 2-Way Segmented Payment Switcher (Cash vs Paystack) */}
-              <View
+              {/* Spring-Gliding 2-Way Segmented Payment Switcher */}
+              <RyvvSlidingPillTrack
+                count={2}
+                activeIndex={paymentMethod === "CASH" ? 0 : 1}
+                pillBackground={theme.bg.subtleTint}
+                pillBorderColor={theme.border.brand}
+                padding={4}
+                borderRadius={13}
                 style={[
                   styles.paymentSwitchTrack,
                   { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
@@ -837,14 +870,7 @@ export default function RiderMapBookingScreen() {
                   onPress={() => setPaymentMethod("CASH")}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: paymentMethod === "CASH" }}
-                  style={[
-                    styles.paymentSegment,
-                    paymentMethod === "CASH" && {
-                      backgroundColor: theme.bg.subtleTint,
-                      borderColor: theme.border.brand,
-                      borderWidth: 1
-                    }
-                  ]}
+                  style={styles.paymentSegment}
                 >
                   <RyvvCashIcon
                     size={17}
@@ -860,9 +886,11 @@ export default function RiderMapBookingScreen() {
                         }
                       ]}
                     >
-                      Cash
+                      Cash / Transfer
                     </Text>
-                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>₦0 fee</Text>
+                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>
+                      Pay driver · ₦0 fee
+                    </Text>
                   </View>
                 </Pressable>
 
@@ -870,14 +898,7 @@ export default function RiderMapBookingScreen() {
                   onPress={() => setPaymentMethod("CARD")}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: paymentMethod === "CARD" }}
-                  style={[
-                    styles.paymentSegment,
-                    paymentMethod === "CARD" && {
-                      backgroundColor: theme.bg.subtleTint,
-                      borderColor: theme.border.brand,
-                      borderWidth: 1
-                    }
-                  ]}
+                  style={styles.paymentSegment}
                 >
                   <RyvvCardWaveIcon
                     size={17}
@@ -893,14 +914,14 @@ export default function RiderMapBookingScreen() {
                         }
                       ]}
                     >
-                      Paystack
+                      Pay in app
                     </Text>
                     <Text style={[styles.paySegSub, { color: theme.text.muted }]}>
                       Card · +{formatNgnFromKobo(digitalBookingFeeKobo)}
                     </Text>
                   </View>
                 </Pressable>
-              </View>
+              </RyvvSlidingPillTrack>
 
               {/* Primary Gradient CTA */}
               <RyvvButton
@@ -915,7 +936,7 @@ export default function RiderMapBookingScreen() {
                 disabled={!selectedTier}
                 onPress={() => void handleRequestRide()}
               />
-            </>
+            </RyvvFadeSlide>
           )}
         </ScrollView>
       </View>
@@ -1148,8 +1169,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     borderRadius: 16,
     borderWidth: 1,
-    padding: 4,
-    gap: 6
+    padding: 4
   },
   paymentSegment: {
     flex: 1,

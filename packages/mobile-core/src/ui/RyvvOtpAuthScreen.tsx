@@ -18,6 +18,7 @@ import { useRyvvAuth } from "../auth/AuthProvider";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvButton } from "./RyvvButton";
 import { RyvvIconBadge } from "./RyvvIcons";
+import { RyvvFadeSlide, RyvvPressableScale, RyvvValuePop } from "./RyvvMotion";
 
 /**
  * Signature RYVV Progressive Authentication Flow:
@@ -233,7 +234,7 @@ export function RyvvOtpAuthScreen({
 
         {/* STEP 1: ARCHITECTURAL UNIFIED INPUT */}
         {step === "INPUT" ? (
-          <View style={styles.stage}>
+          <RyvvFadeSlide key={`step-${step}-${channel}`} distance={14} duration={320} style={styles.stage}>
             <View style={styles.mainContent}>
               <View style={styles.headingBlock}>
                 <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
@@ -358,7 +359,7 @@ export function RyvvOtpAuthScreen({
 
               {/* Sculpted Alternative Sign-In Cards */}
               <View style={styles.altStack}>
-                <Pressable
+                <RyvvPressableScale
                   disabled={loading}
                   onPress={() => void handleGooglePress()}
                   accessibilityRole="button"
@@ -397,10 +398,10 @@ export function RyvvOtpAuthScreen({
                     </Text>
                   </View>
                   <ChevronRight size={17} color={theme.text.muted} />
-                </Pressable>
+                </RyvvPressableScale>
 
                 {channel !== "WHATSAPP" ? (
-                  <Pressable
+                  <RyvvPressableScale
                     onPress={() => {
                       setChannel("WHATSAPP");
                       setError(null);
@@ -423,11 +424,11 @@ export function RyvvOtpAuthScreen({
                       </Text>
                     </View>
                     <ChevronRight size={17} color={theme.text.muted} />
-                  </Pressable>
+                  </RyvvPressableScale>
                 ) : null}
 
                 {channel !== "EMAIL" ? (
-                  <Pressable
+                  <RyvvPressableScale
                     onPress={() => {
                       setChannel("EMAIL");
                       setError(null);
@@ -451,11 +452,11 @@ export function RyvvOtpAuthScreen({
                       </Text>
                     </View>
                     <ChevronRight size={17} color={theme.text.muted} />
-                  </Pressable>
+                  </RyvvPressableScale>
                 ) : null}
 
                 {channel !== "SMS" ? (
-                  <Pressable
+                  <RyvvPressableScale
                     onPress={() => {
                       setChannel("SMS");
                       setError(null);
@@ -478,7 +479,7 @@ export function RyvvOtpAuthScreen({
                       </Text>
                     </View>
                     <ChevronRight size={17} color={theme.text.muted} />
-                  </Pressable>
+                  </RyvvPressableScale>
                 ) : null}
               </View>
             </View>
@@ -494,12 +495,12 @@ export function RyvvOtpAuthScreen({
                 By continuing, you agree to RYVV&apos;s Terms &amp; Conditions and Privacy Policy.
               </Text>
             </View>
-          </View>
+          </RyvvFadeSlide>
         ) : null}
 
         {/* STEP 2: 6-BOX OTP CODE ENTRY */}
         {step === "OTP" ? (
-          <View style={styles.stage}>
+          <RyvvFadeSlide key="step-OTP" distance={16} duration={340} style={styles.stage}>
             <View style={styles.mainContent}>
               <View style={styles.headingBlock}>
                 <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>VERIFICATION</Text>
@@ -538,22 +539,23 @@ export function RyvvOtpAuthScreen({
                   const char = code[idx] ?? "";
                   const focused = code.length === idx || (code.length === 6 && idx === 5);
                   return (
-                    <View
-                      key={idx}
-                      style={[
-                        styles.otpCell,
-                        {
-                          backgroundColor: theme.bg.surface,
-                          borderColor: focused
-                            ? theme.brand.velocitySky
-                            : char
-                              ? theme.border.strong
-                              : theme.border.subtle
-                        }
-                      ]}
-                    >
-                      <Text style={[styles.otpDigit, { color: theme.text.primary }]}>{char}</Text>
-                    </View>
+                    <RyvvValuePop key={idx} triggerKey={char} style={{ flex: 1 }}>
+                      <View
+                        style={[
+                          styles.otpCell,
+                          {
+                            backgroundColor: theme.bg.surface,
+                            borderColor: focused
+                              ? theme.brand.velocitySky
+                              : char
+                                ? theme.border.strong
+                                : theme.border.subtle
+                          }
+                        ]}
+                      >
+                        <Text style={[styles.otpDigit, { color: theme.text.primary }]}>{char}</Text>
+                      </View>
+                    </RyvvValuePop>
                   );
                 })}
               </Pressable>
@@ -593,12 +595,12 @@ export function RyvvOtpAuthScreen({
                 onPress={() => void handleVerifyOtp()}
               />
             </View>
-          </View>
+          </RyvvFadeSlide>
         ) : null}
 
         {/* STEP 3: NEW USER NAME CAPTURE */}
         {step === "NAME" ? (
-          <View style={styles.stage}>
+          <RyvvFadeSlide key="step-NAME" distance={16} duration={340} style={styles.stage}>
             <View style={styles.mainContent}>
               <View style={styles.headingBlock}>
                 <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>ALMOST DONE</Text>
@@ -647,7 +649,7 @@ export function RyvvOtpAuthScreen({
               />
               <RyvvButton label="Skip for now" variant="ghost" onPress={() => onSuccess?.(true)} />
             </View>
-          </View>
+          </RyvvFadeSlide>
         ) : null}
       </ScrollView>
     </KeyboardAvoidingView>

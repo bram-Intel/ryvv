@@ -13,7 +13,6 @@ import { useRouter } from "expo-router";
 import {
   CalendarClock,
   ChevronRight,
-  MapPin,
   Plane,
   Search,
   Tag,
@@ -23,6 +22,11 @@ import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   getCityLandmarks,
   RyvvButton,
+  RyvvFadeSlide,
+  RyvvIconBadge,
+  RyvvPinIcon,
+  RyvvPressableScale,
+  RyvvPulseBeacon,
   useRyvvAuth,
   useRyvvTheme,
   type TripRecord
@@ -128,8 +132,8 @@ export default function RiderHomeHubScreen() {
           </Pressable>
         ) : null}
 
-        {/* Warm Greeting + Quiet City Switch */}
-        <View style={styles.greetingRow}>
+        {/* Warm Greeting + Live Pulsing Lagos Indicator */}
+        <RyvvFadeSlide delay={40} distance={12} style={styles.greetingRow}>
           <Text style={[styles.greeting, { color: theme.text.primary }]}>
             {getTimeGreeting(session?.user.fullName)}
           </Text>
@@ -140,14 +144,15 @@ export default function RiderHomeHubScreen() {
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <View style={[styles.cityDot, { backgroundColor: theme.brand.primary }]} />
+            <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.4} />
             <Text style={[styles.cityChipText, { color: theme.text.primary }]}>Lagos</Text>
           </View>
-        </View>
+        </RyvvFadeSlide>
 
-        {/* 3 Crisp 3D Service Tiles */}
-        <View style={styles.serviceGrid}>
-          <Pressable
+        {/* 3 Crisp 3D Service Tiles with Tactile Spring Press */}
+        <RyvvFadeSlide delay={110} distance={16} style={styles.serviceGrid}>
+          <RyvvPressableScale
+            containerStyle={{ flex: 1 }}
             onPress={() => openBooking()}
             style={[
               styles.serviceTile,
@@ -166,9 +171,10 @@ export default function RiderHomeHubScreen() {
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Let&apos;s get moving
             </Text>
-          </Pressable>
+          </RyvvPressableScale>
 
-          <Pressable
+          <RyvvPressableScale
+            containerStyle={{ flex: 1 }}
             onPress={() => openBooking()}
             style={[
               styles.serviceTile,
@@ -184,9 +190,10 @@ export default function RiderHomeHubScreen() {
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Airport &amp; VIP
             </Text>
-          </Pressable>
+          </RyvvPressableScale>
 
-          <Pressable
+          <RyvvPressableScale
+            containerStyle={{ flex: 1 }}
             onPress={() => setPromoModalOpen(false)}
             style={[
               styles.serviceTile,
@@ -202,52 +209,50 @@ export default function RiderHomeHubScreen() {
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Coming soon
             </Text>
-          </Pressable>
-        </View>
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
 
         {/* Tactile "Where to?" Search Bar */}
-        <Pressable
-          onPress={() => openBooking()}
-          style={[
-            styles.whereToBar,
-            { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-          ]}
-        >
-          <Search size={20} color={theme.text.primary} />
-          <Text style={[styles.whereToText, { color: theme.text.primary }]}>Where to?</Text>
-          <View
+        <RyvvFadeSlide delay={170} distance={14}>
+          <RyvvPressableScale
+            onPress={() => openBooking()}
             style={[
-              styles.laterPill,
-              { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+              styles.whereToBar,
+              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <CalendarClock size={14} color={theme.text.primary} />
-            <Text style={[styles.laterText, { color: theme.text.primary }]}>Now</Text>
-          </View>
-        </Pressable>
+            <Search size={20} color={theme.text.brandAccent} />
+            <Text style={[styles.whereToText, { color: theme.text.primary }]}>Where to?</Text>
+            <View
+              style={[
+                styles.laterPill,
+                { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+              ]}
+            >
+              <CalendarClock size={14} color={theme.text.primary} />
+              <Text style={[styles.laterText, { color: theme.text.primary }]}>Now</Text>
+            </View>
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
 
-        {/* Popular Destinations List (Clean Minimal Rows) */}
-        <View style={styles.destList}>
+        {/* Popular Destinations List with Staggered Reveal */}
+        <RyvvFadeSlide delay={220} distance={14} style={styles.destList}>
           {landmarks.slice(0, 5).map((lm) => {
             const isAirport = lm.name.toLowerCase().includes("airport");
             return (
-              <Pressable
+              <RyvvPressableScale
                 key={lm.id}
+                scaleTo={0.985}
                 onPress={() => openBooking(lm.id)}
                 style={[styles.destRow, { borderBottomColor: theme.border.subtle }]}
               >
-                <View
-                  style={[
-                    styles.destIconBox,
-                    { backgroundColor: theme.bg.surface }
-                  ]}
-                >
+                <RyvvIconBadge tone={isAirport ? "brand" : "neutral"} size={40}>
                   {isAirport ? (
-                    <Plane size={18} color={theme.text.secondary} />
+                    <Plane size={18} color={theme.text.brandAccent} />
                   ) : (
-                    <MapPin size={18} color={theme.text.secondary} />
+                    <RyvvPinIcon size={18} color={theme.text.secondary} />
                   )}
-                </View>
+                </RyvvIconBadge>
 
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.destTitle, { color: theme.text.primary }]} numberOfLines={1}>
@@ -259,10 +264,10 @@ export default function RiderHomeHubScreen() {
                 </View>
 
                 <ChevronRight size={16} color={theme.text.muted} />
-              </Pressable>
+              </RyvvPressableScale>
             );
           })}
-        </View>
+        </RyvvFadeSlide>
 
         {/* Upcoming Super-App Preview Row (Flights & Logistics) */}
         <View
