@@ -41,10 +41,13 @@ import {
   RyvvFadeSlide,
   RyvvIconBadge,
   RyvvInteractiveMap,
+  RyvvMapSonarOverlay,
   RyvvPressableScale,
   RyvvPulseBeacon,
   RyvvRadarShareIcon,
   RyvvScanBar,
+  RyvvSheetEntrance,
+  RyvvSkeleton,
   RyvvSlidingPillTrack,
   RyvvSosBeaconIcon,
   RyvvValuePop,
@@ -82,6 +85,7 @@ export default function RiderMapBookingScreen() {
   const [dropoff, setDropoff] = useState<MapStopPoint>(() => initialDest);
 
   const [estimate, setEstimate] = useState<TripEstimateResponse | null>(null);
+  const [estimating, setEstimating] = useState(true);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [proposedFareKobo, setProposedFareKobo] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD">("CASH");
@@ -191,9 +195,10 @@ export default function RiderMapBookingScreen() {
     };
   }, [socket, socketConnected, syncActiveTrip]);
 
-  // Live fare estimate
+  // Live fare estimate with clean shimmer loading state
   useEffect(() => {
     let active = true;
+    setEstimating(true);
     void api
       .estimateFares({ lat: pickup.lat, lng: pickup.lng }, { lat: dropoff.lat, lng: dropoff.lng })
       .then((res) => {
@@ -212,6 +217,9 @@ export default function RiderMapBookingScreen() {
       })
       .catch((err) => {
         if (active) setNotice({ kind: "err", text: (err as Error).message });
+      })
+      .finally(() => {
+        if (active) setEstimating(false);
       });
     return () => {
       active = false;
@@ -442,8 +450,18 @@ export default function RiderMapBookingScreen() {
         />
       </View>
 
-      {/* Floating Sculpted Bottom Sheet Seated Over Full-Screen Map */}
-      <View
+      {/* Live Concentric Radar Sonar Over Map While Searching for Drivers */}
+      {activeTrip &&
+      (activeTrip.status === "BIDDING_OPEN" ||
+        activeTrip.status === "REQUESTED" ||
+        activeTrip.status === "DISPATCHING" ||
+        activeTrip.status === "REDISPATCHING") ? (
+        <RyvvMapSonarOverlay bottomInset={sheetHeight} color={theme.brand.velocitySky} />
+      ) : null}
+
+      {/* Floating Sculpted Bottom Sheet Gliding Up Smoothly Over Full-Screen Map */}
+      <RyvvSheetEntrance
+        delay={110}
         onLayout={handleSheetLayout}
         style={[
           styles.sheet,
@@ -702,60 +720,85 @@ export default function RiderMapBookingScreen() {
             </RyvvFadeSlide>
           ) : (
             <RyvvFadeSlide key="configure-ride" distance={10} duration={280} style={{ gap: 12 }}>
-              {/* 3-Column Equal-Width Vehicle Grid — Tactile Spring Cards with ZERO scroll */}
+              {/* 3-Column Equal-Width Vehicle Grid — Shimmer Skeleton While Estimating, Tactile Spring Cards When Ready */}
               <View style={styles.tierGrid}>
-                {(estimate?.estimates ?? []).slice(0, 3).map((tier) => {
-                  const active = tier.categoryId === selectedTier?.categoryId;
-                  return (
-                    <RyvvPressableScale
-                      key={tier.categoryId}
-                      containerStyle={{ flex: 1 }}
-                      scaleTo={0.95}
-                      onPress={() => {
-                        setSelectedCategoryId(tier.categoryId);
-                        setProposedFareKobo(tier.recommendedFareKobo);
-                      }}
-                      style={[
-                        styles.tierCard,
-                        {
-                          backgroundColor: active ? theme.bg.subtleTint : theme.bg.surface,
-                          borderColor: active ? theme.brand.velocitySky : theme.border.subtle
-                        }
-                      ]}
-                    >
+                {estimating || !estimate
+                  ? [0, 1, 2].map((idx) => (
                       <View
+                        key={`skel-${idx}`}
                         style={[
-                          styles.tierTopBar,
+                          styles.tierCard,
                           {
-                            backgroundColor: active ? theme.brand.velocitySky : "transparent"
+                            backgroundColor: theme.bg.surface,
+                            borderColor: theme.border.subtle,
+                            gap: 8
                           }
                         ]}
-                      />
-                      <RyvvValuePop triggerKey={active ? "on" : "off"}>
-                        <Image
-                          source={getFleetIconForCode(tier.code)}
-                          style={styles.tierThumb}
-                          resizeMode="contain"
-                        />
-                      </RyvvValuePop>
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.tierLabel,
-                          { color: active ? theme.text.brandAccent : theme.text.primary }
-                        ]}
                       >
-                        {tier.name.replace(/^RYVV\s+/i, "")}
-                      </Text>
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.tierFare, { color: theme.text.primary }]}
-                      >
-                        {formatNgnFromKobo(tier.recommendedFareKobo)}
-                      </Text>
-                    </RyvvPressableScale>
-                  );
-                })}
+                        <RyvvSkeleton width={58} height={34} borderRadius={10} />
+                        <RyvvSkeleton width={48} height={11} borderRadius={6} />
+                        <RyvvSkeleton width={62} height={13} borderRadius={6} />
+                      </View>
+                    ))
+                  : estimate.estimates.slice(0, 3).map((tier, idx) => {
+                      const active = tier.categoryId === selectedTier?.categoryId;
+                      return (
+                        <RyvvFadeSlide
+                          key={tier.categoryId}
+                          delay={idx * 65}
+                          distance={12}
+                          duration={340}
+                          style={{ flex: 1 }}
+                        >
+                          <RyvvPressableScale
+                            scaleTo={0.94}
+                            onPress={() => {
+                              setSelectedCategoryId(tier.categoryId);
+                              setProposedFareKobo(tier.recommendedFareKobo);
+                            }}
+                            style={[
+                              styles.tierCard,
+                              {
+                                backgroundColor: active ? theme.bg.subtleTint : theme.bg.surface,
+                                borderColor: active ? theme.brand.velocitySky : theme.border.subtle,
+                                transform: [{ translateY: active ? -3 : 0 }]
+                              }
+                            ]}
+                          >
+                            <View
+                              style={[
+                                styles.tierTopBar,
+                                {
+                                  backgroundColor: active ? theme.brand.velocitySky : "transparent"
+                                }
+                              ]}
+                            />
+                            <RyvvValuePop triggerKey={active ? "on" : "off"}>
+                              <Image
+                                source={getFleetIconForCode(tier.code)}
+                                style={styles.tierThumb}
+                                resizeMode="contain"
+                              />
+                            </RyvvValuePop>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.tierLabel,
+                                { color: active ? theme.text.brandAccent : theme.text.primary }
+                              ]}
+                            >
+                              {tier.name.replace(/^RYVV\s+/i, "")}
+                            </Text>
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.tierFare, { color: theme.text.primary }]}
+                            >
+                              {formatNgnFromKobo(tier.recommendedFareKobo)}
+                            </Text>
+                          </RyvvPressableScale>
+                        </RyvvFadeSlide>
+                      );
+                    })}
               </View>
 
               {/* Sculpted Destination Bar */}
@@ -778,7 +821,9 @@ export default function RiderMapBookingScreen() {
                     {dropoff.name}
                   </Text>
                 </View>
-                {estimate ? (
+                {estimating || !estimate ? (
+                  <RyvvSkeleton width={56} height={24} borderRadius={8} />
+                ) : (
                   <View
                     style={[
                       styles.distBadge,
@@ -789,7 +834,7 @@ export default function RiderMapBookingScreen() {
                       {(estimate.route.distanceMeters / 1000).toFixed(1)} km
                     </Text>
                   </View>
-                ) : null}
+                )}
               </RyvvPressableScale>
 
               {/* Pristine Symmetric Fair-Offer Dial with Micro-Pop Number Physics */}
@@ -939,7 +984,7 @@ export default function RiderMapBookingScreen() {
             </RyvvFadeSlide>
           )}
         </ScrollView>
-      </View>
+      </RyvvSheetEntrance>
 
       {/* Clean Destination / Pickup Search Modal */}
       <Modal

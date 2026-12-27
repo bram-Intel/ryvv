@@ -1,12 +1,16 @@
+import { useCallback, useState } from "react";
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { ChevronRight } from "lucide-react-native";
 import {
   RyvvAccountIcon,
   RyvvCardWaveIcon,
+  RyvvFadeSlide,
   RyvvIconBadge,
   RyvvPinIcon,
+  RyvvPressableScale,
+  RyvvPulseBeacon,
   RyvvSettingsIcon,
   RyvvShieldIcon,
   RyvvSteeringIcon,
@@ -19,6 +23,13 @@ export default function RiderAccountHubScreen() {
   const { theme, isDark } = useRyvvTheme();
   const { session } = useRyvvAuth();
   const router = useRouter();
+  const [focusTick, setFocusTick] = useState(0);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+    }, [])
+  );
 
   const fullName = session?.user.fullName?.trim() || "RYVV Member";
   const initials = fullName
@@ -37,72 +48,78 @@ export default function RiderAccountHubScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
         {/* Hero Member Identity Card */}
-        <Pressable
-          onPress={() => router.push("/profile-edit")}
-          style={[
-            styles.identityCard,
-            {
-              backgroundColor: theme.bg.surface,
-              borderColor: theme.border.subtle
-            }
-          ]}
-        >
-          <View
+        <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={16}>
+          <RyvvPressableScale
+            scaleTo={0.985}
+            onPress={() => router.push("/profile-edit")}
             style={[
-              styles.avatarSquircle,
+              styles.identityCard,
               {
-                backgroundColor: isDark ? "rgba(24, 160, 251, 0.16)" : theme.bg.subtleTint,
+                backgroundColor: theme.bg.surface,
+                borderColor: theme.border.subtle
+              }
+            ]}
+          >
+            <View
+              style={[
+                styles.avatarSquircle,
+                {
+                  backgroundColor: isDark ? "rgba(24, 160, 251, 0.16)" : theme.bg.subtleTint,
+                  borderColor: theme.border.brand
+                }
+              ]}
+            >
+              <Text style={[styles.avatarText, { color: theme.text.brandAccent }]}>
+                {initials || "R"}
+              </Text>
+            </View>
+
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text style={[styles.name, { color: theme.text.primary }]} numberOfLines={1}>
+                {fullName}
+              </Text>
+              <Text style={[styles.contact, { color: theme.text.muted }]} numberOfLines={1}>
+                {session?.user.phoneE164 ?? session?.user.email ?? "Verified RYVV Rider"}
+              </Text>
+              <View style={styles.memberMetaRow}>
+                <RyvvPulseBeacon color={theme.brand.velocitySky} size={6} ringScale={2.5} />
+                <Text style={[styles.memberTag, { color: theme.text.brandAccent }]}>
+                  Lagos Member · Edit profile
+                </Text>
+              </View>
+            </View>
+
+            <ChevronRight size={18} color={theme.text.muted} />
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
+
+        {/* Elevated Safety Protection Banner */}
+        <RyvvFadeSlide triggerKey={focusTick} delay={110} distance={18}>
+          <RyvvPressableScale
+            scaleTo={0.985}
+            onPress={() => router.push("/safety")}
+            style={[
+              styles.safetyCard,
+              {
+                backgroundColor: isDark ? "rgba(11, 79, 217, 0.15)" : theme.bg.subtleTint,
                 borderColor: theme.border.brand
               }
             ]}
           >
-            <Text style={[styles.avatarText, { color: theme.text.brandAccent }]}>
-              {initials || "R"}
-            </Text>
-          </View>
-
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.name, { color: theme.text.primary }]} numberOfLines={1}>
-              {fullName}
-            </Text>
-            <Text style={[styles.contact, { color: theme.text.muted }]} numberOfLines={1}>
-              {session?.user.phoneE164 ?? session?.user.email ?? "Verified RYVV Rider"}
-            </Text>
-            <View style={styles.memberMetaRow}>
-              <View style={[styles.liveDot, { backgroundColor: theme.brand.velocitySky }]} />
-              <Text style={[styles.memberTag, { color: theme.text.brandAccent }]}>
-                Lagos Member · Edit profile
+            <RyvvIconBadge tone="brand" size={44}>
+              <RyvvShieldIcon size={22} color={theme.brand.velocitySky} />
+            </RyvvIconBadge>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.safetyTitle, { color: theme.text.primary }]}>
+                RYVV Safety Protection
+              </Text>
+              <Text style={[styles.safetySub, { color: theme.text.secondary }]}>
+                4-digit pickup PINs, live route sharing &amp; emergency 112
               </Text>
             </View>
-          </View>
-
-          <ChevronRight size={18} color={theme.text.muted} />
-        </Pressable>
-
-        {/* Elevated Safety Protection Banner */}
-        <Pressable
-          onPress={() => router.push("/safety")}
-          style={[
-            styles.safetyCard,
-            {
-              backgroundColor: isDark ? "rgba(11, 79, 217, 0.15)" : theme.bg.subtleTint,
-              borderColor: theme.border.brand
-            }
-          ]}
-        >
-          <RyvvIconBadge tone="brand" size={44}>
-            <RyvvShieldIcon size={22} color={theme.brand.velocitySky} />
-          </RyvvIconBadge>
-          <View style={{ flex: 1 }}>
-            <Text style={[styles.safetyTitle, { color: theme.text.primary }]}>
-              RYVV Safety Protection
-            </Text>
-            <Text style={[styles.safetySub, { color: theme.text.secondary }]}>
-              4-digit pickup PINs, live route sharing &amp; emergency 112
-            </Text>
-          </View>
-          <ChevronRight size={18} color={theme.text.brandAccent} />
-        </Pressable>
+            <ChevronRight size={18} color={theme.text.brandAccent} />
+          </RyvvPressableScale>
+        </RyvvFadeSlide>
 
         {/* Group 1: Ride Essentials */}
         <View style={styles.sectionBlock}>

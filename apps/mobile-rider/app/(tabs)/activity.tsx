@@ -9,11 +9,15 @@ import {
   View
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { formatNgnFromKobo } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   RyvvButton,
+  RyvvFadeSlide,
+  RyvvPressableScale,
+  RyvvSkeleton,
+  RyvvSlidingPillTrack,
   useRyvvAuth,
   useRyvvTheme,
   type TripRecord
@@ -21,6 +25,12 @@ import {
 import { RIDER_FLEET_ICONS, RIDER_ILLUSTRATIONS } from "../../src/assets";
 
 type FilterTab = "ALL" | "RIDE" | "DELIVERY";
+
+const FILTER_TABS: readonly { id: FilterTab; label: string }[] = [
+  { id: "ALL", label: "All" },
+  { id: "RIDE", label: "City rides" },
+  { id: "DELIVERY", label: "Delivery" }
+];
 
 function formatShortDate(iso: string): string {
   const d = new Date(iso);
@@ -39,28 +49,46 @@ export default function RiderActivityScreen() {
 
   const [filter, setFilter] = useState<FilterTab>("ALL");
   const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [focusTick, setFocusTick] = useState(0);
 
-  const loadHistory = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const res = await api.getTripHistory(30);
-      setTrips(res.trips);
-    } catch {
-      // keep previous list
-    } finally {
-      setRefreshing(false);
-    }
-  }, [api]);
+  const loadHistory = useCallback(
+    async (isManualRefresh = false) => {
+      if (isManualRefresh) setRefreshing(true);
+      try {
+        const res = await api.getTripHistory(30);
+        setTrips(res.trips);
+      } catch {
+        // keep previous list
+      } finally {
+        setLoadingInitial(false);
+        setRefreshing(false);
+      }
+    },
+    [api]
+  );
 
   useEffect(() => {
-    void loadHistory();
+    void loadHistory(false);
   }, [loadHistory]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+      void loadHistory(false);
+    }, [loadHistory])
+  );
 
   const filtered = useMemo(() => {
     if (filter === "DELIVERY") return [];
     return trips;
   }, [filter, trips]);
+
+  const activeFilterIdx = Math.max(
+    0,
+    FILTER_TABS.findIndex((t) => t.id === filter)
+  );
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
@@ -68,37 +96,39 @@ export default function RiderActivityScreen() {
         contentContainerStyle={styles.scroll}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={() => void loadHistory()} />
+          <RefreshControl refreshing={refreshing} onRefresh={() => void loadHistory(true)} />
         }
       >
-        <Text style={[styles.title, { color: theme.text.primary }]}>Activity</Text>
+        <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
+          <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>TRIP LEDGER</Text>
+          <Text style={[styles.title, { color: theme.text.primary }]}>Activity</Text>
+        </RyvvFadeSlide>
 
-        {/* Clean Filter Pills */}
-        <View style={styles.filterRow}>
-          {(
-            [
-              { id: "ALL", label: "All" },
-              { id: "RIDE", label: "City rides" },
-              { id: "DELIVERY", label: "Delivery" }
-            ] as const
-          ).map((tab) => {
+        {/* Spring-Gliding Filter Track */}
+        <RyvvSlidingPillTrack
+          count={FILTER_TABS.length}
+          activeIndex={activeFilterIdx}
+          pillBackground={theme.bg.subtleTint}
+          pillBorderColor={theme.border.brand}
+          padding={4}
+          borderRadius={12}
+          style={[
+            styles.filterTrack,
+            { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+          ]}
+        >
+          {FILTER_TABS.map((tab) => {
             const active = filter === tab.id;
             return (
               <Pressable
                 key={tab.id}
                 onPress={() => setFilter(tab.id)}
-                style={[
-                  styles.filterPill,
-                  {
-                    backgroundColor: active ? theme.text.primary : theme.bg.surface,
-                    borderColor: active ? theme.text.primary : theme.border.subtle
-                  }
-                ]}
+                style={styles.filterBtn}
               >
                 <Text
                   style={[
                     styles.filterText,
-                    { color: active ? theme.bg.canvas : theme.text.secondary }
+                    { color: active ? theme.text.brandAccent : theme.text.secondary }
                   ]}
                 >
                   {tab.label}
@@ -106,28 +136,53 @@ export default function RiderActivityScreen() {
               </Pressable>
             );
           })}
-        </View>
+        </RyvvSlidingPillTrack>
 
-        {filtered.length === 0 ? (
-          <View style={styles.emptyStage}>
+        {/* Sleek Shimmer Skeletons While Loading */}
+        {loadingInitial || refreshing ? (
+          <View style={styles.list}>
+            {[0, 1, 2].map((i) => (
+              <View
+                key={`act-skel-${i}`}
+                style={[
+                  styles.tripCard,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <RyvvSkeleton width={60} height={60} borderRadius={14} />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <RyvvSkeleton width="45%" height={11} borderRadius={6} />
+                  <RyvvSkeleton width="85%" height={15} borderRadius={7} />
+                  <View style={styles.metaRow}>
+                    <RyvvSkeleton width={52} height={11} borderRadius={6} />
+                    <RyvvSkeleton width={68} height={14} borderRadius={6} />
+                  </View>
+                </View>
+              </View>
+            ))}
+          </View>
+        ) : filtered.length === 0 ? (
+          <RyvvFadeSlide triggerKey={`${focusTick}-${filter}`} delay={80} distance={20} style={styles.emptyStage}>
             <Image
               source={RIDER_ILLUSTRATIONS.emptyReceipt}
               style={styles.receiptImg}
               resizeMode="contain"
             />
             <Text style={[styles.emptyTitle, { color: theme.text.primary }]}>
-              No past activity
+              {filter === "DELIVERY" ? "RYVV Delivery launching soon" : "No past activity yet"}
             </Text>
             <Text style={[styles.emptySub, { color: theme.text.muted }]}>
-              Completed and cancelled RYVV rides will appear here with full fare receipts.
+              {filter === "DELIVERY"
+                ? "Express parcel & dispatch riders are coming to Lagos next."
+                : "Completed and cancelled RYVV rides will appear here with full fare receipts."}
             </Text>
             <View style={styles.emptyCta}>
               <RyvvButton label="Book a ride" onPress={() => router.push("/book")} />
             </View>
-          </View>
+          </RyvvFadeSlide>
         ) : (
           <View style={styles.list}>
-            {filtered.map((trip) => {
+            {filtered.map((trip, idx) => {
               const cancelled =
                 trip.status === "CANCELLED_BY_RIDER" ||
                 trip.status === "CANCELLED_BY_DRIVER" ||
@@ -143,11 +198,19 @@ export default function RiderActivityScreen() {
                       : trip.status.replace(/_/g, " ");
 
               return (
-                <View key={trip.id} style={styles.group}>
+                <RyvvFadeSlide
+                  key={trip.id}
+                  triggerKey={`${focusTick}-${filter}`}
+                  delay={Math.min(idx * 65, 320)}
+                  distance={18}
+                  style={styles.group}
+                >
                   <Text style={[styles.dateLabel, { color: theme.text.muted }]}>
                     {formatShortDate(trip.createdAt)}
                   </Text>
-                  <View
+                  <RyvvPressableScale
+                    scaleTo={0.985}
+                    onPress={() => router.push("/book")}
                     style={[
                       styles.tripCard,
                       { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
@@ -197,8 +260,8 @@ export default function RiderActivityScreen() {
                         </Text>
                       </View>
                     </View>
-                  </View>
-                </View>
+                  </RyvvPressableScale>
+                </RyvvFadeSlide>
               );
             })}
           </View>
@@ -213,20 +276,24 @@ const styles = StyleSheet.create({
   scroll: {
     flexGrow: 1,
     paddingHorizontal: 18,
-    paddingTop: 14,
+    paddingTop: 12,
     paddingBottom: 28,
     gap: 16,
     maxWidth: 540,
     width: "100%",
     alignSelf: "center"
   },
-  title: { fontSize: 28, fontWeight: "800", letterSpacing: -0.6 },
-  filterRow: { flexDirection: "row", gap: 8 },
-  filterPill: {
-    borderRadius: RYVV_RADII.pill,
-    borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 9
+  eyebrow: { fontSize: 11, fontWeight: "800", letterSpacing: 1.3, marginBottom: 2 },
+  title: { fontSize: 29, fontWeight: "800", letterSpacing: -0.7 },
+  filterTrack: {
+    borderRadius: 15,
+    borderWidth: 1
+  },
+  filterBtn: {
+    flex: 1,
+    minHeight: 38,
+    alignItems: "center",
+    justifyContent: "center"
   },
   filterText: { fontSize: 13, fontWeight: "700" },
   emptyStage: {
@@ -242,7 +309,7 @@ const styles = StyleSheet.create({
   emptyCta: { width: "100%", marginTop: 18 },
   list: { gap: 14 },
   group: { gap: 6 },
-  dateLabel: { fontSize: 13, fontWeight: "700", marginLeft: 2 },
+  dateLabel: { fontSize: 12.5, fontWeight: "700", marginLeft: 2 },
   tripCard: {
     flexDirection: "row",
     alignItems: "center",

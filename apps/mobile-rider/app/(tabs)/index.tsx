@@ -9,7 +9,7 @@ import {
   View
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import {
   CalendarClock,
   ChevronRight,
@@ -51,6 +51,7 @@ export default function RiderHomeHubScreen() {
   const [promoModalOpen, setPromoModalOpen] = useState(false);
   const [promoApplied, setPromoApplied] = useState(false);
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
 
   const landmarks = useMemo(() => getCityLandmarks(citySlug), [citySlug]);
 
@@ -66,6 +67,13 @@ export default function RiderHomeHubScreen() {
   useEffect(() => {
     void checkActiveTrip();
   }, [checkActiveTrip]);
+
+  useFocusEffect(
+    useCallback(() => {
+      setFocusTick((t) => t + 1);
+      void checkActiveTrip();
+    }, [checkActiveTrip])
+  );
 
   const openBooking = (destId?: string) => {
     router.push({
@@ -133,7 +141,7 @@ export default function RiderHomeHubScreen() {
         ) : null}
 
         {/* Warm Greeting + Live Pulsing Lagos Indicator */}
-        <RyvvFadeSlide delay={40} distance={12} style={styles.greetingRow}>
+        <RyvvFadeSlide triggerKey={focusTick} delay={50} distance={18} style={styles.greetingRow}>
           <Text style={[styles.greeting, { color: theme.text.primary }]}>
             {getTimeGreeting(session?.user.fullName)}
           </Text>
@@ -144,13 +152,13 @@ export default function RiderHomeHubScreen() {
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.4} />
+            <RyvvPulseBeacon color={theme.brand.velocitySky} size={7} ringScale={2.6} />
             <Text style={[styles.cityChipText, { color: theme.text.primary }]}>Lagos</Text>
           </View>
         </RyvvFadeSlide>
 
         {/* 3 Crisp 3D Service Tiles with Tactile Spring Press */}
-        <RyvvFadeSlide delay={110} distance={16} style={styles.serviceGrid}>
+        <RyvvFadeSlide triggerKey={focusTick} delay={130} distance={22} style={styles.serviceGrid}>
           <RyvvPressableScale
             containerStyle={{ flex: 1 }}
             onPress={() => openBooking()}
@@ -213,7 +221,7 @@ export default function RiderHomeHubScreen() {
         </RyvvFadeSlide>
 
         {/* Tactile "Where to?" Search Bar */}
-        <RyvvFadeSlide delay={170} distance={14}>
+        <RyvvFadeSlide triggerKey={focusTick} delay={210} distance={20}>
           <RyvvPressableScale
             onPress={() => openBooking()}
             style={[
@@ -236,7 +244,7 @@ export default function RiderHomeHubScreen() {
         </RyvvFadeSlide>
 
         {/* Popular Destinations List with Staggered Reveal */}
-        <RyvvFadeSlide delay={220} distance={14} style={styles.destList}>
+        <RyvvFadeSlide triggerKey={focusTick} delay={280} distance={20} style={styles.destList}>
           {landmarks.slice(0, 5).map((lm) => {
             const isAirport = lm.name.toLowerCase().includes("airport");
             return (

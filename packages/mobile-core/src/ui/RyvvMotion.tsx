@@ -12,17 +12,20 @@ import {
   type ViewStyle
 } from "react-native";
 import * as Haptics from "expo-haptics";
+import { useRyvvTheme } from "../theme/ThemeProvider";
 
 /**
- * Staggered fade + gentle slide/scale entrance running strictly on the native UI thread (60fps).
+ * Staggered fade + visible spring slide/scale entrance on the native UI thread (60fps).
+ * Pass `triggerKey` (e.g., from tab focus) to replay gracefully when revisiting a screen.
  */
 export function RyvvFadeSlide({
   children,
   delay = 0,
-  distance = 16,
-  duration = 420,
+  distance = 22,
+  duration = 460,
   scaleFrom = 1,
   slideX = 0,
+  triggerKey,
   style
 }: {
   children: React.ReactNode;
@@ -31,6 +34,7 @@ export function RyvvFadeSlide({
   duration?: number;
   scaleFrom?: number;
   slideX?: number;
+  triggerKey?: string | number;
   style?: StyleProp<ViewStyle>;
 }) {
   const opacity = useRef(new Animated.Value(0)).current;
@@ -39,6 +43,11 @@ export function RyvvFadeSlide({
   const scale = useRef(new Animated.Value(scaleFrom)).current;
 
   useEffect(() => {
+    opacity.setValue(0);
+    translateY.setValue(distance);
+    translateX.setValue(slideX);
+    scale.setValue(scaleFrom);
+
     const anims: Animated.CompositeAnimation[] = [
       Animated.timing(opacity, {
         toValue: 1,
@@ -50,8 +59,8 @@ export function RyvvFadeSlide({
       Animated.spring(translateY, {
         toValue: 0,
         delay,
-        tension: 68,
-        friction: 11,
+        tension: 56,
+        friction: 10,
         useNativeDriver: true
       })
     ];
@@ -61,8 +70,8 @@ export function RyvvFadeSlide({
         Animated.spring(translateX, {
           toValue: 0,
           delay,
-          tension: 56,
-          friction: 10,
+          tension: 48,
+          friction: 9,
           useNativeDriver: true
         })
       );
@@ -73,7 +82,7 @@ export function RyvvFadeSlide({
         Animated.spring(scale, {
           toValue: 1,
           delay,
-          tension: 65,
+          tension: 58,
           friction: 9,
           useNativeDriver: true
         })
@@ -83,7 +92,7 @@ export function RyvvFadeSlide({
     const composite = Animated.parallel(anims);
     composite.start();
     return () => composite.stop();
-  }, [delay, distance, duration, opacity, scale, scaleFrom, slideX, translateX, translateY]);
+  }, [delay, distance, duration, opacity, scale, scaleFrom, slideX, translateX, translateY, triggerKey]);
 
   return (
     <Animated.View
@@ -101,13 +110,61 @@ export function RyvvFadeSlide({
 }
 
 /**
+ * Smooth bottom-sheet upward spring glide (waits briefly so native route slide doesn't hide it).
+ */
+export function RyvvSheetEntrance({
+  children,
+  delay = 110,
+  onLayout,
+  style
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  onLayout?: (event: LayoutChangeEvent) => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const translateY = useRef(new Animated.Value(180)).current;
+  const opacity = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const anim = Animated.parallel([
+      Animated.timing(opacity, {
+        toValue: 1,
+        duration: 300,
+        delay,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true
+      }),
+      Animated.spring(translateY, {
+        toValue: 0,
+        delay,
+        tension: 54,
+        friction: 10,
+        useNativeDriver: true
+      })
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [delay, opacity, translateY]);
+
+  return (
+    <Animated.View
+      onLayout={onLayout}
+      style={[style, { opacity, transform: [{ translateY }] }]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
+/**
  * Tactile spring-scale press wrapper with optional native haptic feedback.
  */
 export function RyvvPressableScale({
   children,
   onPress,
   disabled,
-  scaleTo = 0.965,
+  scaleTo = 0.96,
   haptic = "selection",
   style,
   containerStyle,
@@ -124,8 +181,8 @@ export function RyvvPressableScale({
   const animateTo = (toValue: number) => {
     Animated.spring(scale, {
       toValue,
-      tension: 260,
-      friction: 18,
+      tension: 250,
+      friction: 16,
       useNativeDriver: true
     }).start();
   };
@@ -162,13 +219,232 @@ export function RyvvPressableScale({
 }
 
 /**
+ * Sweeping shimmer skeleton loader running at 60fps on the native driver.
+ */
+export function RyvvSkeleton({
+  width = "100%",
+  height = 16,
+  borderRadius = 10,
+  style
+}: {
+  width?: number | `${number}%`;
+  height?: number;
+  borderRadius?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { isDark } = useRyvvTheme();
+  const [measuredWidth, setMeasuredWidth] = useState(140);
+  const sweep = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    sweep.setValue(0);
+    const loop = Animated.loop(
+      Animated.timing(sweep, {
+        toValue: 1,
+        duration: 1250,
+        easing: Easing.inOut(Easing.ease),
+        useNativeDriver: true
+      })
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [sweep]);
+
+  const bandWidth = Math.max(64, measuredWidth * 0.55);
+  const translateX = sweep.interpolate({
+    inputRange: [0, 1],
+    outputRange: [-bandWidth, measuredWidth + bandWidth * 0.4]
+  });
+
+  const baseColor = isDark ? "rgba(148, 163, 184, 0.14)" : "rgba(11, 79, 217, 0.08)";
+  const highlightColor = isDark ? "rgba(56, 189, 248, 0.18)" : "rgba(255, 255, 255, 0.72)";
+
+  return (
+    <View
+      onLayout={(e) => {
+        const w = e.nativeEvent.layout.width;
+        if (w > 0 && Math.abs(w - measuredWidth) > 2) setMeasuredWidth(w);
+      }}
+      style={[
+        styles.skeletonBase,
+        { width, height, borderRadius, backgroundColor: baseColor },
+        style
+      ]}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.skeletonSweep,
+          {
+            width: bandWidth,
+            backgroundColor: highlightColor,
+            transform: [{ translateX }, { skewX: "-18deg" }]
+          }
+        ]}
+      />
+    </View>
+  );
+}
+
+/**
+ * Large, luminous 3-ring radar sonar overlay centered over the visible map area during driver search.
+ */
+export function RyvvMapSonarOverlay({
+  bottomInset,
+  color
+}: {
+  bottomInset: number;
+  color: string;
+}) {
+  const r1 = useRef(new Animated.Value(0)).current;
+  const r2 = useRef(new Animated.Value(0)).current;
+  const r3 = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const mk = (val: Animated.Value, delayMs: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delayMs),
+          Animated.timing(val, {
+            toValue: 1,
+            duration: 2100,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true
+          }),
+          Animated.timing(val, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true
+          })
+        ])
+      );
+
+    const a1 = mk(r1, 0);
+    const a2 = mk(r2, 700);
+    const a3 = mk(r3, 1400);
+    a1.start();
+    a2.start();
+    a3.start();
+    return () => {
+      a1.stop();
+      a2.stop();
+      a3.stop();
+    };
+  }, [r1, r2, r3]);
+
+  const ringStyle = (val: Animated.Value) => ({
+    position: "absolute" as const,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    borderWidth: 2,
+    borderColor: color,
+    backgroundColor: color,
+    opacity: val.interpolate({
+      inputRange: [0, 0.2, 1],
+      outputRange: [0, 0.24, 0]
+    }),
+    transform: [
+      {
+        scale: val.interpolate({
+          inputRange: [0, 1],
+          outputRange: [0.45, 3.6]
+        })
+      }
+    ]
+  });
+
+  return (
+    <View
+      pointerEvents="none"
+      style={[styles.mapSonarStage, { bottom: Math.max(bottomInset, 220) }]}
+    >
+      <View style={styles.mapSonarCenter}>
+        <Animated.View style={ringStyle(r1)} />
+        <Animated.View style={ringStyle(r2)} />
+        <Animated.View style={ringStyle(r3)} />
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Sleek horizontal electric-blue velocity streaks gliding behind the 3D vehicle hero on Welcome.
+ */
+export function RyvvVelocityStreaks({ color }: { color: string }) {
+  const s1 = useRef(new Animated.Value(0)).current;
+  const s2 = useRef(new Animated.Value(0)).current;
+  const s3 = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    const mk = (val: Animated.Value, duration: number, delay: number) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delay),
+          Animated.timing(val, {
+            toValue: 1,
+            duration,
+            easing: Easing.linear,
+            useNativeDriver: true
+          }),
+          Animated.timing(val, { toValue: 0, duration: 0, useNativeDriver: true })
+        ])
+      );
+    const a1 = mk(s1, 1650, 0);
+    const a2 = mk(s2, 2050, 520);
+    const a3 = mk(s3, 1450, 960);
+    a1.start();
+    a2.start();
+    a3.start();
+    return () => {
+      a1.stop();
+      a2.stop();
+      a3.stop();
+    };
+  }, [s1, s2, s3]);
+
+  const line = (val: Animated.Value, top: number, width: number, peakOpacity: number) => (
+    <Animated.View
+      style={{
+        position: "absolute",
+        top,
+        width,
+        height: 2,
+        borderRadius: 2,
+        backgroundColor: color,
+        opacity: val.interpolate({
+          inputRange: [0, 0.25, 0.75, 1],
+          outputRange: [0, peakOpacity, peakOpacity, 0]
+        }),
+        transform: [
+          {
+            translateX: val.interpolate({
+              inputRange: [0, 1],
+              outputRange: [190, -190]
+            })
+          }
+        ]
+      }}
+    />
+  );
+
+  return (
+    <View pointerEvents="none" style={styles.streaksStage}>
+      {line(s1, 34, 68, 0.42)}
+      {line(s2, 62, 92, 0.28)}
+      {line(s3, 88, 52, 0.36)}
+    </View>
+  );
+}
+
+/**
  * Expanding concentric radar beacon for live driver matching, city live indicator & active rides.
  */
 export function RyvvPulseBeacon({
   color,
   size = 10,
-  ringScale = 2.6,
-  duration = 1750
+  ringScale = 2.8,
+  duration = 1650
 }: {
   color: string;
   size?: number;
@@ -213,7 +489,7 @@ export function RyvvPulseBeacon({
     height: size,
     borderRadius: size / 2,
     backgroundColor: color,
-    opacity: anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0.55, 0.16, 0] }),
+    opacity: anim.interpolate({ inputRange: [0, 0.65, 1], outputRange: [0.65, 0.22, 0] }),
     transform: [{ scale: anim.interpolate({ inputRange: [0, 1], outputRange: [1, ringScale] }) }]
   });
 
@@ -251,7 +527,7 @@ export function RyvvPulseBeacon({
 export function RyvvScanBar({
   color,
   trackColor,
-  height = 3
+  height = 3.5
 }: {
   color: string;
   trackColor: string;
@@ -266,7 +542,7 @@ export function RyvvScanBar({
     const anim = Animated.loop(
       Animated.timing(progress, {
         toValue: 1,
-        duration: 1550,
+        duration: 1450,
         easing: Easing.inOut(Easing.cubic),
         useNativeDriver: true
       })
@@ -275,7 +551,7 @@ export function RyvvScanBar({
     return () => anim.stop();
   }, [progress, trackWidth]);
 
-  const beamWidth = Math.max(54, trackWidth * 0.34);
+  const beamWidth = Math.max(64, trackWidth * 0.38);
   const translateX = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [-beamWidth, Math.max(trackWidth, 1)]
@@ -305,12 +581,12 @@ export function RyvvScanBar({
 }
 
 /**
- * Gentle, calm continuous micro-levitation for 3D vehicle heroes.
+ * Noticeable yet calm continuous micro-levitation for 3D vehicle heroes.
  */
 export function RyvvFloatStage({
   children,
-  amplitude = 3.5,
-  duration = 2800,
+  amplitude = 5.5,
+  duration = 2500,
   style
 }: {
   children: React.ReactNode;
@@ -368,11 +644,11 @@ export function RyvvValuePop({
       firstMount.current = false;
       return;
     }
-    scale.setValue(1.09);
+    scale.setValue(1.13);
     Animated.spring(scale, {
       toValue: 1,
-      tension: 210,
-      friction: 11,
+      tension: 195,
+      friction: 9,
       useNativeDriver: true
     }).start();
   }, [scale, triggerKey]);
@@ -418,8 +694,8 @@ export function RyvvSlidingPillTrack({
     }
     Animated.spring(translateX, {
       toValue: targetX,
-      tension: 135,
-      friction: 16,
+      tension: 130,
+      friction: 15,
       useNativeDriver: true
     }).start();
   }, [activeIndex, segmentWidth, translateX]);
@@ -460,6 +736,40 @@ const styles = StyleSheet.create({
   centered: {
     alignItems: "center",
     justifyContent: "center"
+  },
+  skeletonBase: {
+    overflow: "hidden",
+    position: "relative"
+  },
+  skeletonSweep: {
+    position: "absolute",
+    top: -12,
+    bottom: -12,
+    opacity: 0.75
+  },
+  mapSonarStage: {
+    position: "absolute",
+    top: 76,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    justifyContent: "center",
+    zIndex: 4
+  },
+  mapSonarCenter: {
+    width: 72,
+    height: 72,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  streaksStage: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: "center",
+    overflow: "hidden"
   },
   scanTrack: {
     width: "100%",

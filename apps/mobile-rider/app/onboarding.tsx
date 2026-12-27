@@ -6,6 +6,8 @@ import {
   RyvvButton,
   RyvvFadeSlide,
   RyvvFloatStage,
+  RyvvPulseBeacon,
+  RyvvVelocityStreaks,
   useRyvvTheme
 } from "@ryvv/mobile-core";
 import { RIDER_FLEET_ICONS, RIDER_LOGO } from "../src/assets";
@@ -17,36 +19,46 @@ export default function RiderOnboardingScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <View style={styles.container}>
-        {/* Upper Hero: Choreographed entrance for the RYVV Brand Crest & Headline */}
+        {/* Upper Hero: Staggered Reveal with Ambient Velocity Halo */}
         <View style={styles.brandStage}>
-          <RyvvFadeSlide delay={40} distance={14} scaleFrom={0.9}>
-            <View
-              style={[
-                styles.logoContainer,
-                isDark && {
-                  backgroundColor: theme.bg.inverse,
-                  borderRadius: 32,
-                  padding: 16,
-                  borderWidth: 1,
-                  borderColor: theme.border.brand,
-                  shadowColor: theme.brand.gradientFrom,
-                  shadowOpacity: 0.32,
-                  shadowRadius: 24,
-                  shadowOffset: { width: 0, height: 10 },
-                  elevation: 10
-                }
-              ]}
-            >
-              <Image
-                source={RIDER_LOGO}
-                style={isDark ? styles.logoImgDark : styles.logoImgLight}
-                resizeMode="contain"
-                accessibilityLabel="RYVV — Ride your visions velocity"
-              />
+          <RyvvFadeSlide delay={120} distance={24} scaleFrom={0.86}>
+            <View style={styles.crestAuraWrap}>
+              <View style={styles.crestBeaconBackdrop}>
+                <RyvvPulseBeacon
+                  color={theme.brand.velocitySky}
+                  size={84}
+                  ringScale={2.2}
+                  duration={2400}
+                />
+              </View>
+              <View
+                style={[
+                  styles.logoContainer,
+                  isDark && {
+                    backgroundColor: theme.bg.inverse,
+                    borderRadius: 32,
+                    padding: 16,
+                    borderWidth: 1,
+                    borderColor: theme.border.brand,
+                    shadowColor: theme.brand.gradientFrom,
+                    shadowOpacity: 0.34,
+                    shadowRadius: 24,
+                    shadowOffset: { width: 0, height: 10 },
+                    elevation: 10
+                  }
+                ]}
+              >
+                <Image
+                  source={RIDER_LOGO}
+                  style={isDark ? styles.logoImgDark : styles.logoImgLight}
+                  resizeMode="contain"
+                  accessibilityLabel="RYVV — Ride your visions velocity"
+                />
+              </View>
             </View>
           </RyvvFadeSlide>
 
-          <RyvvFadeSlide delay={150} distance={18} style={styles.copyBlock}>
+          <RyvvFadeSlide delay={240} distance={26} style={styles.copyBlock}>
             <Text style={[styles.headline, { color: theme.text.primary }]}>
               Your journey,{"\n"}our priority.
             </Text>
@@ -57,10 +69,12 @@ export default function RiderOnboardingScreen() {
           </RyvvFadeSlide>
         </View>
 
-        {/* Lower Stage: 3D RYVV Go sedan glides smoothly onto the velocity horizon & breathes gently */}
+        {/* Lower Stage: Live Velocity Streaks + Dramatic Sedan Drive-In + Liquid Sheen CTA */}
         <View style={styles.bottomStage}>
           <View style={styles.carStage}>
-            <RyvvFadeSlide delay={210} distance={8} duration={500} style={styles.horizonSvg}>
+            <RyvvVelocityStreaks color={theme.brand.velocitySky} />
+
+            <RyvvFadeSlide delay={300} distance={10} duration={540} style={styles.horizonSvg}>
               <Svg width={320} height={84} viewBox="0 0 320 84">
                 <Defs>
                   <LinearGradient id="ryvvHorizonLine" x1="0" y1="0" x2="1" y2="0">
@@ -68,12 +82,12 @@ export default function RiderOnboardingScreen() {
                     <Stop
                       offset="0.35"
                       stopColor={theme.brand.gradientFrom}
-                      stopOpacity={isDark ? "0.65" : "0.35"}
+                      stopOpacity={isDark ? "0.7" : "0.4"}
                     />
                     <Stop
                       offset="0.65"
                       stopColor={theme.brand.gradientTo}
-                      stopOpacity={isDark ? "0.85" : "0.55"}
+                      stopOpacity={isDark ? "0.9" : "0.6"}
                     />
                     <Stop offset="1" stopColor={theme.brand.gradientTo} stopOpacity="0" />
                   </LinearGradient>
@@ -89,8 +103,8 @@ export default function RiderOnboardingScreen() {
               </Svg>
             </RyvvFadeSlide>
 
-            <RyvvFadeSlide delay={240} distance={6} slideX={-44} duration={520}>
-              <RyvvFloatStage amplitude={3.2} duration={3000}>
+            <RyvvFadeSlide delay={320} distance={10} slideX={-130} duration={620}>
+              <RyvvFloatStage amplitude={5.5} duration={2500}>
                 <Image
                   source={RIDER_FLEET_ICONS.GO}
                   style={styles.carImg}
@@ -101,7 +115,7 @@ export default function RiderOnboardingScreen() {
             </RyvvFadeSlide>
           </View>
 
-          <RyvvFadeSlide delay={340} distance={18}>
+          <RyvvFadeSlide delay={440} distance={24}>
             <RyvvButton label="Get started" onPress={() => router.push("/auth")} />
           </RyvvFadeSlide>
         </View>
@@ -128,6 +142,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 24,
     paddingTop: 12
+  },
+  crestAuraWrap: {
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  crestBeaconBackdrop: {
+    position: "absolute",
+    opacity: 0.25
   },
   logoContainer: {
     alignItems: "center",
@@ -163,9 +185,10 @@ const styles = StyleSheet.create({
     gap: 18
   },
   carStage: {
-    height: 132,
+    height: 136,
     alignItems: "center",
-    justifyContent: "flex-end"
+    justifyContent: "flex-end",
+    overflow: "hidden"
   },
   horizonSvg: {
     position: "absolute",

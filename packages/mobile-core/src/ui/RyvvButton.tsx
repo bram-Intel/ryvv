@@ -1,7 +1,8 @@
-import React, { useId, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
+  Easing,
   Platform,
   Pressable,
   StyleSheet,
@@ -44,9 +45,33 @@ export function RyvvButton({
   const gradientId = `ryvv-btn-grad-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const [boxSize, setBoxSize] = useState<{ width: number; height: number } | null>(null);
   const pressScale = useRef(new Animated.Value(1)).current;
+  const sheenProgress = useRef(new Animated.Value(0)).current;
 
   const isDisabled = disabled || loading;
   const isPrimary = variant === "primary";
+
+  useEffect(() => {
+    if (!isPrimary || isDisabled || !boxSize) return;
+    sheenProgress.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(2600),
+        Animated.timing(sheenProgress, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true
+        }),
+        Animated.timing(sheenProgress, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true
+        })
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [boxSize, isDisabled, isPrimary, sheenProgress]);
 
   const animatePress = (toValue: number) => {
     Animated.spring(pressScale, {
@@ -129,26 +154,47 @@ export function RyvvButton({
         ]}
       >
         {isPrimary && boxSize ? (
-          <Svg
-            pointerEvents="none"
-            width={Math.ceil(boxSize.width)}
-            height={Math.ceil(boxSize.height)}
-            style={styles.gradientFill}
-          >
-            <Defs>
-              <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
-                <Stop offset="0%" stopColor={theme.brand.gradientFrom} />
-                <Stop offset="100%" stopColor={theme.brand.gradientTo} />
-              </LinearGradient>
-            </Defs>
-            <Rect
-              x="0"
-              y="0"
+          <>
+            <Svg
+              pointerEvents="none"
               width={Math.ceil(boxSize.width)}
               height={Math.ceil(boxSize.height)}
-              fill={`url(#${gradientId})`}
-            />
-          </Svg>
+              style={styles.gradientFill}
+            >
+              <Defs>
+                <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+                  <Stop offset="0%" stopColor={theme.brand.gradientFrom} />
+                  <Stop offset="100%" stopColor={theme.brand.gradientTo} />
+                </LinearGradient>
+              </Defs>
+              <Rect
+                x="0"
+                y="0"
+                width={Math.ceil(boxSize.width)}
+                height={Math.ceil(boxSize.height)}
+                fill={`url(#${gradientId})`}
+              />
+            </Svg>
+            {!isDisabled ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.sheenBand,
+                  {
+                    transform: [
+                      {
+                        translateX: sheenProgress.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [-90, boxSize.width + 90]
+                        })
+                      },
+                      { skewX: "-22deg" }
+                    ]
+                  }
+                ]}
+              />
+            ) : null}
+          </>
         ) : null}
 
         <View style={styles.content}>
@@ -180,6 +226,14 @@ const styles = StyleSheet.create({
     position: "absolute",
     top: 0,
     left: 0
+  },
+  sheenBand: {
+    position: "absolute",
+    top: -10,
+    bottom: -10,
+    left: 0,
+    width: 64,
+    backgroundColor: "rgba(255, 255, 255, 0.22)"
   },
   content: {
     paddingHorizontal: 22,
