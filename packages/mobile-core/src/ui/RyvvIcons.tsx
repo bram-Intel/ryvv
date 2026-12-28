@@ -243,6 +243,28 @@ export function RyvvPinIcon({ size = 20, color = "#0B4FD9" }: RyvvIconProps) {
   );
 }
 
+/** Bespoke RYVV Rounded Speech-Bubble Chat Icon (replaces generic square icons everywhere) */
+export function RyvvChatIcon({ size = 20, color = "#0B4FD9", filled = false }: RyvvIconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 3.5C7.05 3.5 3.25 6.95 3.25 11.3C3.25 13.15 3.95 14.85 5.15 16.2L4.2 19.75C4.05 20.3 4.58 20.78 5.1 20.55L8.65 19C9.7 19.35 10.82 19.55 12 19.55C16.95 19.55 20.75 16.1 20.75 11.75C20.75 7.4 16.95 3.5 12 3.5Z"
+        fill={color}
+        fillOpacity={filled ? 0.24 : 0.14}
+        stroke={color}
+        strokeWidth="1.85"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M8.5 10.2H15.5M8.5 13.6H13.2"
+        stroke={color}
+        strokeWidth="1.9"
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
 /** Sculpted Support Headset / Chat Pulse Icon */
 export function RyvvSupportIcon({ size = 20, color = "#0B4FD9" }: RyvvIconProps) {
   return (

@@ -18,6 +18,7 @@ import {
   RyvvPullToRefreshScrollView,
   RyvvSkeleton,
   RyvvSlidingPillTrack,
+  RyvvTripReceiptModal,
   useRyvvAuth,
   useRyvvTheme,
   type TripRecord
@@ -44,11 +45,12 @@ function formatTime(iso: string): string {
 
 export default function RiderActivityScreen() {
   const { theme } = useRyvvTheme();
-  const { api } = useRyvvAuth();
+  const { api, socket } = useRyvvAuth();
   const router = useRouter();
 
   const [filter, setFilter] = useState<FilterTab>("ALL");
   const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [selectedTrip, setSelectedTrip] = useState<TripRecord | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
@@ -79,6 +81,19 @@ export default function RiderActivityScreen() {
       void loadHistory(false);
     }, [loadHistory])
   );
+
+  // Real-time invalidation whenever a trip completes or cancels
+  useEffect(() => {
+    const raw = socket.raw;
+    if (!raw) return;
+    const onTripState = () => {
+      void loadHistory(false);
+    };
+    raw.on("trip:state:updated", onTripState);
+    return () => {
+      raw.off("trip:state:updated", onTripState);
+    };
+  }, [socket, loadHistory]);
 
   const filtered = useMemo(() => {
     if (filter === "DELIVERY") return [];
@@ -206,7 +221,7 @@ export default function RiderActivityScreen() {
                   </Text>
                   <RyvvPressableScale
                     scaleTo={0.985}
-                    onPress={() => router.push("/book")}
+                    onPress={() => setSelectedTrip(trip)}
                     style={[
                       styles.tripCard,
                       { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
@@ -263,6 +278,17 @@ export default function RiderActivityScreen() {
           </View>
         )}
       </RyvvPullToRefreshScrollView>
+
+      <RyvvTripReceiptModal
+        trip={selectedTrip}
+        perspective="RIDER"
+        onClose={() => setSelectedTrip(null)}
+        primaryActionLabel="Book another ride"
+        onPrimaryAction={() => {
+          setSelectedTrip(null);
+          router.push("/book");
+        }}
+      />
     </SafeAreaView>
   );
 }

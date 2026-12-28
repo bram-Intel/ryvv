@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
-import { AlertTriangle, ExternalLink } from "lucide-react-native";
+import { AlertTriangle, ChevronRight, ExternalLink } from "lucide-react-native";
 import { formatNgnFromKobo } from "@ryvv/shared";
 import {
   RyvvBadge,
@@ -15,6 +15,7 @@ import {
   RyvvPullToRefreshScrollView,
   RyvvSkeleton,
   RyvvSlidingPillTrack,
+  RyvvTripReceiptModal,
   useRyvvAuth,
   useRyvvTheme,
   type FinanceMeResponse,
@@ -32,12 +33,36 @@ function formatShortDate(iso: string): string {
   });
 }
 
+function formatLedgerEntryTitle(rawType?: string | null): string {
+  switch (rawType) {
+    case "CASH_COMMISSION_ACCRUAL":
+      return "Trip Commission";
+    case "CASH_STATE_LEVY_ACCRUAL":
+      return "Lagos Road Levy";
+    case "DRIVER_NET_PAYOUT":
+    case "DIRECT_PAYSTACK_DRIVER_NET":
+      return "Digital Trip Payout";
+    case "DRIVER_COMMISSION_SETTLEMENT":
+      return "Commission Settlement";
+    case "RIDER_WALLET_TOPUP":
+      return "Wallet Top-up";
+    default:
+      return rawType
+        ? rawType
+            .toLowerCase()
+            .replace(/_/g, " ")
+            .replace(/\b\w/g, (c) => c.toUpperCase())
+        : "Ledger Entry";
+  }
+}
+
 export default function DriverEarningsScreen() {
   const { theme, isDark } = useRyvvTheme();
-  const { api } = useRyvvAuth();
+  const { api, socket } = useRyvvAuth();
 
   const [finance, setFinance] = useState<FinanceMeResponse | null>(null);
   const [trips, setTrips] = useState<TripRecord[]>([]);
+  const [selectedTrip, setSelectedTrip] = useState<TripRecord | null>(null);
   const [activeTab, setActiveTab] = useState<StatementTab>("TRIPS");
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -75,6 +100,19 @@ export default function DriverEarningsScreen() {
       void loadAll(false);
     }, [loadAll])
   );
+
+  // Real-time invalidation whenever a trip completes or cancels
+  useEffect(() => {
+    const raw = socket.raw;
+    if (!raw) return;
+    const onTripState = () => {
+      void loadAll(false);
+    };
+    raw.on("trip:state:updated", onTripState);
+    return () => {
+      raw.off("trip:state:updated", onTripState);
+    };
+  }, [socket, loadAll]);
 
   const driverFin = finance?.driver;
   const owedKobo = driverFin?.commissionOwedKobo ?? 0;
@@ -325,8 +363,9 @@ export default function DriverEarningsScreen() {
                         trip.status === "CANCELLED_BY_DRIVER" ||
                         trip.status === "EXPIRED";
                       return (
-                        <View
+                        <Pressable
                           key={trip.id}
+                          onPress={() => setSelectedTrip(trip)}
                           style={[
                             styles.rowItem,
                             idx < trips.length - 1 && {
@@ -380,7 +419,8 @@ export default function DriverEarningsScreen() {
                               </Text>
                             ) : null}
                           </View>
-                        </View>
+                          <ChevronRight size={16} color={theme.text.muted} />
+                        </Pressable>
                       );
                     })}
                   </View>
@@ -403,7 +443,8 @@ export default function DriverEarningsScreen() {
                   ]}
                 >
                   {(finance?.recentEntries ?? []).map((entry, idx, arr) => {
-                    const positive = entry.amountKobo >= 0;
+                    const amountKobo = Number(entry?.amountKobo ?? 0);
+                    const positive = amountKobo >= 0;
                     return (
                       <View
                         key={entry.id}
@@ -415,15 +456,22 @@ export default function DriverEarningsScreen() {
                           }
                         ]}
                       >
-                        <View style={{ flex: 1 }}>
+                        <RyvvIconBadge tone={positive ? "success" : "neutral"} size={36}>
+                          <RyvvCashIcon
+                            size={17}
+                            color={positive ? theme.semantic.successText : theme.text.secondary}
+                          />
+                        </RyvvIconBadge>
+                        <View style={{ flex: 1, minWidth: 0 }}>
                           <Text style={[styles.rowTitle, { color: theme.text.primary }]}>
-                            {entry.entryType.replace(/_/g, " ")}
+                            {formatLedgerEntryTitle(entry?.entryType)}
                           </Text>
                           <Text
                             style={[styles.rowMeta, { color: theme.text.muted }]}
                             numberOfLines={1}
                           >
-                            {entry.description ?? formatShortDate(entry.createdAt)}
+                            {entry?.description ?? formatShortDate(entry.createdAt)} ·{" "}
+                            {formatShortDate(entry.createdAt)}
                           </Text>
                         </View>
                         <Text
@@ -432,12 +480,12 @@ export default function DriverEarningsScreen() {
                             {
                               color: positive
                                 ? theme.semantic.successText
-                                : theme.semantic.dangerText
+                                : theme.semantic.warningText
                             }
                           ]}
                         >
                           {positive ? "+" : "-"}
-                          {formatNgnFromKobo(Math.abs(entry.amountKobo))}
+                          {formatNgnFromKobo(Math.abs(amountKobo))}
                         </Text>
                       </View>
                     );
@@ -448,6 +496,12 @@ export default function DriverEarningsScreen() {
           </>
         )}
       </RyvvPullToRefreshScrollView>
+
+      <RyvvTripReceiptModal
+        trip={selectedTrip}
+        perspective="DRIVER"
+        onClose={() => setSelectedTrip(null)}
+      />
     </SafeAreaView>
   );
 }

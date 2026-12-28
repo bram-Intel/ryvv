@@ -200,4 +200,113 @@ export class R2StorageService {
     const viewUrl = `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
     return { viewUrl, expiresInSeconds, provider: "cloudflare-r2" };
   }
+
+  /**
+   * Generates a short-lived AWS SigV4 Presigned PUT URL for a user/driver profile photo in R2.
+   */
+  createAvatarPresignedUpload(params: {
+    userId: string;
+    contentType: string;
+    expiresInSeconds?: number;
+  }): PresignedUploadResult {
+    const expiresInSeconds = params.expiresInSeconds ?? 600;
+    const extMap: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp"
+    };
+    const ext = extMap[params.contentType] ?? "jpg";
+    const objectId = crypto.randomUUID();
+    const storageKey = `avatars/${params.userId}/${objectId}.${ext}`;
+
+    const hasR2 =
+      Boolean(this.env.R2_ACCOUNT_ID) &&
+      Boolean(this.env.R2_ACCESS_KEY_ID) &&
+      Boolean(this.env.R2_SECRET_ACCESS_KEY);
+
+    if (!hasR2) {
+      return {
+        uploadUrl: `https://r2-dev.ryvv.local/${this.env.R2_BUCKET_NAME}/${storageKey}?mock=1`,
+        storageKey,
+        expiresInSeconds,
+        method: "PUT",
+        requiredHeaders: { "Content-Type": params.contentType },
+        provider: "local-dev-mock"
+      };
+    }
+
+    const host = `${this.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+    const canonicalUri = `/${this.env.R2_BUCKET_NAME}/${storageKey
+      .split("/")
+      .map(encodeRfc3986)
+      .join("/")}`;
+
+    const now = new Date();
+    const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
+    const dateStamp = amzDate.slice(0, 8);
+    const region = "auto";
+    const service = "s3";
+    const credentialScope = `${dateStamp}/${region}/${service}/aws4_request`;
+
+    const queryParams: [string, string][] = [
+      ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
+      ["X-Amz-Credential", `${this.env.R2_ACCESS_KEY_ID}/${credentialScope}`],
+      ["X-Amz-Date", amzDate],
+      ["X-Amz-Expires", String(expiresInSeconds)],
+      ["X-Amz-SignedHeaders", "content-type;host"]
+    ];
+    queryParams.sort(([a], [b]) => a.localeCompare(b));
+
+    const canonicalQuery = queryParams
+      .map(([k, v]) => `${encodeRfc3986(k)}=${encodeRfc3986(v)}`)
+      .join("&");
+
+    const canonicalHeaders = `content-type:${params.contentType}\nhost:${host}\n`;
+    const canonicalRequest = [
+      "PUT",
+      canonicalUri,
+      canonicalQuery,
+      canonicalHeaders,
+      "content-type;host",
+      "UNSIGNED-PAYLOAD"
+    ].join("\n");
+
+    const stringToSign = [
+      "AWS4-HMAC-SHA256",
+      amzDate,
+      credentialScope,
+      sha256Hex(canonicalRequest)
+    ].join("\n");
+
+    const kDate = hmacSha256(`AWS4${this.env.R2_SECRET_ACCESS_KEY}`, dateStamp);
+    const kRegion = hmacSha256(kDate, region);
+    const kService = hmacSha256(kRegion, service);
+    const kSigning = hmacSha256(kService, "aws4_request");
+    const signature = hmacSha256(kSigning, stringToSign).toString("hex");
+
+    const uploadUrl = `https://${host}${canonicalUri}?${canonicalQuery}&X-Amz-Signature=${signature}`;
+
+    return {
+      uploadUrl,
+      storageKey,
+      expiresInSeconds,
+      method: "PUT",
+      requiredHeaders: { "Content-Type": params.contentType },
+      provider: "cloudflare-r2"
+    };
+  }
+
+  /**
+   * Resolves a stored avatar value (either an external https:// URL or an internal r2:<key>)
+   * into a short-lived viewable HTTPS URL while keeping the R2 bucket private.
+   */
+  resolveAvatarUrl(rawAvatar: string | null | undefined, expiresInSeconds = 3600): string | null {
+    if (!rawAvatar) return null;
+    if (rawAvatar.startsWith("http://") || rawAvatar.startsWith("https://")) {
+      return rawAvatar;
+    }
+    const key = rawAvatar.startsWith("r2:") ? rawAvatar.slice(3) : rawAvatar;
+    if (!key) return null;
+    return this.createKycPresignedRead(key, expiresInSeconds).viewUrl;
+  }
 }

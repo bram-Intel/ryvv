@@ -107,6 +107,22 @@ export function registerTripRoutes(
     }
   );
 
+  /** GET /v1/trips/:tripId/share — Privacy-safe public live safety share tracker */
+  app.get("/v1/trips/:tripId/share", async (request, reply) => {
+    const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({
+        error: { code: "VALIDATION_ERROR", message: "Invalid trip tracking link." }
+      });
+    }
+    try {
+      const result = await tripService.getPublicTripShare(params.data.tripId);
+      return reply.code(200).send(result);
+    } catch (err) {
+      return handleTripError(reply, err);
+    }
+  });
+
   /** POST /v1/trips — Idempotent ride creation (FIXED or inDrive BIDDING) */
   app.post(
     "/v1/trips",

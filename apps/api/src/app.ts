@@ -87,7 +87,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       geoService,
       realtime,
       ledgerService,
-      pushService
+      pushService,
+      storageService
     );
 
     registerAuthRoutes(app, {
@@ -97,7 +98,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       jwtService,
       otpDispatcher,
       googleOAuthVerifier,
-      guards
+      guards,
+      storageService
     });
 
     registerPushRoutes(app, {

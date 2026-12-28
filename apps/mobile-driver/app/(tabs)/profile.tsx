@@ -1,9 +1,22 @@
 import { useCallback, useState } from "react";
 import Constants from "expo-constants";
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import * as ImagePicker from "expo-image-picker";
+import {
+  ActivityIndicator,
+  Alert,
+  Image,
+  Linking,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
+  Camera,
   ChevronRight,
   ExternalLink,
   Globe,
@@ -36,22 +49,100 @@ const APPEARANCE_OPTIONS: { id: ThemePreference; label: string }[] = [
   { id: "dark", label: "Midnight" }
 ];
 
+function base64ToUint8Array(base64: string): Uint8Array {
+  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, "");
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 4) {
+    const e1 = chars.indexOf(clean[i] ?? "A");
+    const e2 = chars.indexOf(clean[i + 1] ?? "A");
+    const e3 = clean[i + 2] === "=" ? 64 : chars.indexOf(clean[i + 2] ?? "A");
+    const e4 = clean[i + 3] === "=" ? 64 : chars.indexOf(clean[i + 3] ?? "A");
+    bytes.push((e1 << 2) | (e2 >> 4));
+    if (e3 !== 64) bytes.push(((e2 & 15) << 4) | (e3 >> 2));
+    if (e4 !== 64) bytes.push(((e3 & 3) << 6) | e4);
+  }
+  return new Uint8Array(bytes);
+}
+
+function uploadBinaryToUrl(url: string, contentType: string, data: Uint8Array): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url, true);
+    xhr.setRequestHeader("Content-Type", contentType);
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve();
+      else reject(new Error(`Photo upload failed (HTTP ${xhr.status}).`));
+    };
+    xhr.onerror = () => reject(new Error("Network error while uploading profile photo."));
+    xhr.send(data.buffer);
+  });
+}
+
 export default function DriverProfileScreen() {
   const { theme, isDark, preference, setPreference } = useRyvvTheme();
-  const { session, signOut, deleteAccount } = useRyvvAuth();
+  const { api, session, updateUser, signOut, deleteAccount } = useRyvvAuth();
   const router = useRouter();
 
   const [focusTick, setFocusTick] = useState(0);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
   const [requestHaptics, setRequestHaptics] = useState(true);
   const [adaptiveGps, setAdaptiveGps] = useState(true);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
       setFocusTick((t) => t + 1);
-    }, [])
+      void api
+        .getMe()
+        .then((me) => updateUser({ fullName: me.fullName, avatarUrl: me.avatarUrl ?? null }))
+        .catch(() => undefined);
+    }, [api, updateUser])
   );
+
+  const handleUploadAvatar = async () => {
+    if (uploadingPhoto) return;
+    try {
+      const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!perm.granted) {
+        Alert.alert("Photo permission needed", "Allow gallery access to set your driver photo.");
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.78,
+        base64: true
+      });
+      if (picked.canceled || !picked.assets[0]) return;
+      const asset = picked.assets[0];
+      setUploadingPhoto(true);
+
+      const presign = await api.presignAvatarUpload("image/jpeg");
+      if (!presign.uploadUrl.includes("r2-dev.ryvv.local")) {
+        if (asset.base64) {
+          await uploadBinaryToUrl(presign.uploadUrl, "image/jpeg", base64ToUint8Array(asset.base64));
+        } else {
+          const blob = await fetch(asset.uri).then((r) => r.blob());
+          const putRes = await fetch(presign.uploadUrl, {
+            method: "PUT",
+            headers: { "Content-Type": "image/jpeg" },
+            body: blob
+          });
+          if (!putRes.ok) throw new Error(`Photo upload failed (HTTP ${putRes.status}).`);
+        }
+      }
+
+      const updated = await api.updateProfile({ avatarStorageKey: presign.storageKey });
+      await updateUser({ avatarUrl: updated.avatarUrl ?? null });
+    } catch (err) {
+      Alert.alert("Could not update photo", (err as Error).message);
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
 
   const fullName = session?.user.fullName?.trim() || "RYVV Partner Driver";
   const contactLine = session?.user.phoneE164 ?? session?.user.email ?? "Verified Partner";
@@ -115,26 +206,47 @@ export default function DriverProfileScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
-        {/* Capsule 1: Partner Identity Pill */}
+        {/* Capsule 1: Partner Identity Pill (Tap Avatar to Upload Driver Portrait!) */}
         <RyvvFadeSlide triggerKey={focusTick} delay={50} distance={16}>
-          <View
+          <Pressable
+            onPress={() => void handleUploadAvatar()}
+            disabled={uploadingPhoto}
             style={[
               styles.capsule,
               styles.identityCapsule,
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <View
-              style={[
-                styles.avatarRing,
-                {
-                  borderColor: theme.brand.velocitySky,
-                  backgroundColor: isDark ? "rgba(24, 160, 251, 0.14)" : theme.bg.subtleTint
-                }
-              ]}
-            >
-              <View style={[styles.avatarInner, { backgroundColor: theme.brand.primary }]}>
-                <Text style={styles.avatarInitials}>{initials || "D"}</Text>
+            <View style={{ position: "relative" }}>
+              <View
+                style={[
+                  styles.avatarRing,
+                  {
+                    borderColor: theme.brand.velocitySky,
+                    backgroundColor: isDark ? "rgba(24, 160, 251, 0.14)" : theme.bg.subtleTint
+                  }
+                ]}
+              >
+                {uploadingPhoto ? (
+                  <ActivityIndicator size="small" color={theme.brand.velocitySky} />
+                ) : session?.user.avatarUrl ? (
+                  <Image
+                    source={{ uri: session.user.avatarUrl }}
+                    style={styles.avatarImage}
+                  />
+                ) : (
+                  <View style={[styles.avatarInner, { backgroundColor: theme.brand.primary }]}>
+                    <Text style={styles.avatarInitials}>{initials || "D"}</Text>
+                  </View>
+                )}
+              </View>
+              <View
+                style={[
+                  styles.cameraBadge,
+                  { backgroundColor: theme.brand.primary, borderColor: theme.bg.surface }
+                ]}
+              >
+                <Camera size={11} color="#FFFFFF" />
               </View>
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
@@ -144,8 +256,15 @@ export default function DriverProfileScreen() {
               <Text style={[styles.identitySub, { color: theme.text.muted }]} numberOfLines={1}>
                 {contactLine}
               </Text>
+              <Text style={[styles.avatarHint, { color: theme.text.brandAccent }]}>
+                {uploadingPhoto
+                  ? "Uploading portrait..."
+                  : session?.user.avatarUrl
+                    ? "Tap to update profile photo"
+                    : "Tap to add your driver photo"}
+              </Text>
             </View>
-          </View>
+          </Pressable>
         </RyvvFadeSlide>
 
         {/* Capsule 2: Featured Partner Compliance & Earnings Capsule */}
@@ -468,22 +587,39 @@ const styles = StyleSheet.create({
     paddingVertical: 14
   },
   avatarRing: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     borderWidth: 2,
     padding: 2,
     alignItems: "center",
     justifyContent: "center"
   },
+  avatarImage: {
+    width: "100%",
+    height: "100%",
+    borderRadius: 24
+  },
   avatarInner: {
     width: "100%",
     height: "100%",
-    borderRadius: 20,
+    borderRadius: 24,
     alignItems: "center",
     justifyContent: "center"
   },
-  avatarInitials: { color: "#FFFFFF", fontSize: 17, fontWeight: "800" },
+  cameraBadge: {
+    position: "absolute",
+    right: -2,
+    bottom: -2,
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  avatarHint: { fontSize: 11.5, fontWeight: "700", marginTop: 3 },
+  avatarInitials: { color: "#FFFFFF", fontSize: 18, fontWeight: "800" },
   identityName: { fontSize: 16.5, fontWeight: "800", letterSpacing: -0.2 },
   identitySub: { fontSize: 13, marginTop: 2 },
   featuredTopRow: {

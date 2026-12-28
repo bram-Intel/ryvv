@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
+  AppState,
   Image,
   Linking,
   Modal,
@@ -21,7 +22,6 @@ import {
   ArrowLeft,
   Clock,
   MapPin,
-  MessageSquare,
   Minus,
   Phone,
   Plus,
@@ -41,6 +41,7 @@ import {
   RyvvCancelReasonModal,
   RyvvCardWaveIcon,
   RyvvCashIcon,
+  RyvvChatIcon,
   RyvvFadeSlide,
   RyvvIconBadge,
   RyvvInteractiveMap,
@@ -107,8 +108,18 @@ export default function RiderMapBookingScreen() {
   const [ratingPrompt, setRatingPrompt] = useState<{
     tripId: string;
     driverName: string;
+    driverAvatarUrl?: string | null;
     fareLabel: string;
   } | null>(null);
+
+  const activeTripRef = useRef<TripRecord | null>(null);
+  const assignedDriverRef = useRef<AssignedDriverSummary | null>(null);
+  useEffect(() => {
+    activeTripRef.current = activeTrip;
+  }, [activeTrip]);
+  useEffect(() => {
+    assignedDriverRef.current = assignedDriver;
+  }, [assignedDriver]);
 
   const [pickerTarget, setPickerTarget] = useState<"pickup" | "dropoff" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -139,9 +150,11 @@ export default function RiderMapBookingScreen() {
             offerId: o.id,
             tripId: o.tripId,
             driverId: o.driverId,
-            driverName: "RYVV Partner Driver",
-            driverRating: 4.9,
-            vehicleSummary: "Inspected RYVV Sedan",
+            driverName: o.driverName ?? "RYVV Driver",
+            driverRating: o.driverRating ?? 0,
+            driverCompletedTripsCount: o.driverCompletedTripsCount ?? 0,
+            driverAvatarUrl: o.driverAvatarUrl ?? null,
+            vehicleSummary: o.vehicleSummary ?? "Verified RYVV Sedan",
             offeredFareKobo: o.offeredFareKobo,
             etaSeconds: o.etaSeconds,
             status: "PENDING",
@@ -161,6 +174,16 @@ export default function RiderMapBookingScreen() {
     void syncActiveTrip();
   }, [syncActiveTrip, socketConnected]);
 
+  // Reconcile live trip state immediately whenever app returns to foreground
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        void syncActiveTrip();
+      }
+    });
+    return () => sub.remove();
+  }, [syncActiveTrip]);
+
   // Live Socket.IO offer + state + GPS updates
   useEffect(() => {
     const raw = socket.raw;
@@ -173,15 +196,18 @@ export default function RiderMapBookingScreen() {
       setIncomingOffers((prev) => prev.filter((i) => i.offerId !== offerId));
     };
     const onTripState = (payload: TripStateUpdatePayload) => {
-      if (payload.status === "ACCEPTED") {
+      if (payload.status === "ACCEPTED" || payload.status === "DRIVER_ARRIVED" || payload.status === "IN_PROGRESS") {
         void syncActiveTrip();
       }
       if (payload.status === "COMPLETED") {
+        const latestDriver = assignedDriverRef.current;
+        const latestTrip = activeTripRef.current;
         setRatingPrompt({
           tripId: payload.tripId,
-          driverName: assignedDriver?.fullName ?? "your RYVV driver",
+          driverName: payload.driverName ?? latestDriver?.fullName ?? "your driver",
+          driverAvatarUrl: latestDriver?.avatarUrl ?? null,
           fareLabel: formatNgnFromKobo(
-            payload.agreedFareKobo ?? activeTrip?.agreedFareKobo ?? activeTrip?.proposedFareKobo ?? 0
+            payload.agreedFareKobo ?? latestTrip?.agreedFareKobo ?? latestTrip?.proposedFareKobo ?? 0
           )
         });
       }
@@ -288,17 +314,65 @@ export default function RiderMapBookingScreen() {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== "granted") return;
       const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-      const resolved = await api
-        .resolveZone(pos.coords.latitude, pos.coords.longitude)
-        .catch(() => null);
-      if (resolved?.supported) {
-        setPickup({
-          name: "Current location",
-          address: `${resolved.zone.name} (${pos.coords.latitude.toFixed(4)}, ${pos.coords.longitude.toFixed(4)})`,
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude
-        });
+      const { latitude, longitude } = pos.coords;
+      const resolved = await api.resolveZone(latitude, longitude).catch(() => null);
+      if (!resolved?.supported) return;
+
+      let humanName = "Current location";
+      let humanAddress = "";
+
+      if (Platform.OS !== "web") {
+        const geo = await Location.reverseGeocodeAsync({ latitude, longitude }).catch(() => []);
+        const first = geo[0];
+        if (first) {
+          const street = first.street || first.name || "";
+          const area = first.district || first.subregion || first.city || "Lagos";
+          const parts = [street, area].filter((p) => p && !/^\d+\.\d+/.test(p));
+          if (parts.length > 0) {
+            humanName = parts[0]!;
+            humanAddress = parts.join(", ");
+          }
+        }
+      } else {
+        const nomRes = await fetch(
+          `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=16`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null) as {
+          address?: { road?: string; suburb?: string; neighbourhood?: string; city?: string };
+        } | null;
+        if (nomRes?.address) {
+          const road = nomRes.address.road ?? nomRes.address.neighbourhood ?? "";
+          const suburb = nomRes.address.suburb ?? nomRes.address.city ?? "Lagos";
+          const parts = [road, suburb].filter(Boolean);
+          if (parts.length > 0) {
+            humanName = parts[0]!;
+            humanAddress = parts.join(", ");
+          }
+        }
       }
+
+      if (!humanAddress) {
+        // Fallback to nearest named Lagos landmark — never show ugly raw lat/lng coordinates
+        let nearest = cityLandmarks[0]!;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const lm of cityLandmarks) {
+          const d = haversineDistanceMeters({ lat: latitude, lng: longitude }, { lat: lm.lat, lng: lm.lng });
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = lm;
+          }
+        }
+        humanName = `Near ${nearest.name}`;
+        humanAddress = `Near ${nearest.name}, Lagos`;
+      }
+
+      setPickup({
+        name: humanName,
+        address: humanAddress,
+        lat: latitude,
+        lng: longitude
+      });
     } catch {
       // ignore gps unavailable
     }
@@ -334,6 +408,7 @@ export default function RiderMapBookingScreen() {
       const res = await api.acceptTripOffer(activeTrip.id, offer.offerId);
       setActiveTrip(res.trip);
       setIncomingOffers([]);
+      void syncActiveTrip();
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
@@ -604,7 +679,7 @@ export default function RiderMapBookingScreen() {
                 </View>
               </View>
 
-              {/* Enriched In-Trip Driver Details Card + Live ETA + Masked Chat & Call */}
+              {/* Enriched In-Trip Driver Details Card + Live ETA + Private Chat & Call */}
               {assignedDriver &&
               (activeTrip.status === "ACCEPTED" ||
                 activeTrip.status === "DRIVER_ARRIVED" ||
@@ -615,11 +690,18 @@ export default function RiderMapBookingScreen() {
                     { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                   ]}
                 >
-                  <View style={[styles.driverAvatar, { backgroundColor: theme.brand.primary }]}>
-                    <Text style={styles.driverAvatarText}>
-                      {assignedDriver.fullName.slice(0, 1).toUpperCase()}
-                    </Text>
-                  </View>
+                  {assignedDriver.avatarUrl ? (
+                    <Image
+                      source={{ uri: assignedDriver.avatarUrl }}
+                      style={[styles.driverAvatarImg, { borderColor: theme.brand.velocitySky }]}
+                    />
+                  ) : (
+                    <View style={[styles.driverAvatar, { backgroundColor: theme.brand.primary }]}>
+                      <Text style={styles.driverAvatarText}>
+                        {assignedDriver.fullName.slice(0, 1).toUpperCase()}
+                      </Text>
+                    </View>
+                  )}
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={styles.driverNameRow}>
                       <Text
@@ -628,9 +710,22 @@ export default function RiderMapBookingScreen() {
                       >
                         {assignedDriver.fullName}
                       </Text>
-                      <Text style={[styles.driverRating, { color: theme.text.brandAccent }]}>
-                        ★ {assignedDriver.ratingAvg.toFixed(1)}
-                      </Text>
+                      {assignedDriver.completedTripsCount > 0 ? (
+                        <Text style={[styles.driverRating, { color: theme.text.brandAccent }]}>
+                          ★ {assignedDriver.ratingAvg.toFixed(1)}
+                        </Text>
+                      ) : (
+                        <View
+                          style={[
+                            styles.newDriverPill,
+                            { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                          ]}
+                        >
+                          <Text style={[styles.newDriverText, { color: theme.text.brandAccent }]}>
+                            New
+                          </Text>
+                        </View>
+                      )}
                     </View>
                     <Text style={[styles.driverVeh, { color: theme.text.muted }]} numberOfLines={1}>
                       {assignedDriver.vehicle
@@ -662,13 +757,13 @@ export default function RiderMapBookingScreen() {
                     <RyvvPressableScale
                       scaleTo={0.9}
                       onPress={() => setChatOpen(true)}
-                      accessibilityLabel="Chat with driver"
+                      accessibilityLabel="Message driver"
                       style={[
                         styles.commBtn,
                         { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
                       ]}
                     >
-                      <MessageSquare size={17} color={theme.text.brandAccent} />
+                      <RyvvChatIcon size={19} color={theme.text.brandAccent} filled />
                     </RyvvPressableScale>
                     {assignedDriver.phoneE164 ? (
                       <RyvvPressableScale
@@ -733,36 +828,122 @@ export default function RiderMapBookingScreen() {
                       offer right now.
                     </Text>
                   ) : (
-                    incomingOffers.map((offer) => (
-                      <View
-                        key={offer.offerId}
-                        style={[
-                          styles.offerCard,
-                          { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-                        ]}
-                      >
-                        <View style={{ flex: 1 }}>
-                          <Text style={[styles.offerName, { color: theme.text.primary }]}>
-                            {offer.driverName} · ★ {offer.driverRating.toFixed(1)}
-                          </Text>
-                          <Text style={[styles.offerMeta, { color: theme.text.muted }]}>
-                            {offer.vehicleSummary} · ~
-                            {Math.max(1, Math.round(offer.etaSeconds / 60))} min
-                          </Text>
+                    incomingOffers.map((offer) => {
+                      const isNewDriver = (offer.driverCompletedTripsCount ?? 0) === 0;
+                      const etaMins = Math.max(1, Math.round(offer.etaSeconds / 60));
+                      return (
+                        <View
+                          key={offer.offerId}
+                          style={[
+                            styles.offerCard,
+                            { backgroundColor: theme.bg.surface, borderColor: theme.border.brand }
+                          ]}
+                        >
+                          <View style={styles.offerTopRow}>
+                            {offer.driverAvatarUrl ? (
+                              <Image
+                                source={{ uri: offer.driverAvatarUrl }}
+                                style={[
+                                  styles.offerAvatarImg,
+                                  { borderColor: theme.brand.velocitySky }
+                                ]}
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.offerAvatar,
+                                  { backgroundColor: theme.brand.primary }
+                                ]}
+                              >
+                                <Text style={styles.offerAvatarText}>
+                                  {offer.driverName.slice(0, 1).toUpperCase()}
+                                </Text>
+                              </View>
+                            )}
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <View style={styles.driverNameRow}>
+                                <Text
+                                  style={[styles.offerName, { color: theme.text.primary }]}
+                                  numberOfLines={1}
+                                >
+                                  {offer.driverName}
+                                </Text>
+                                {isNewDriver ? (
+                                  <View
+                                    style={[
+                                      styles.newDriverPill,
+                                      {
+                                        backgroundColor: theme.bg.subtleTint,
+                                        borderColor: theme.border.brand
+                                      }
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.newDriverText,
+                                        { color: theme.text.brandAccent }
+                                      ]}
+                                    >
+                                      New
+                                    </Text>
+                                  </View>
+                                ) : (
+                                  <Text
+                                    style={[
+                                      styles.driverRating,
+                                      { color: theme.text.brandAccent }
+                                    ]}
+                                  >
+                                    ★ {offer.driverRating.toFixed(1)}
+                                  </Text>
+                                )}
+                              </View>
+                              <Text
+                                style={[styles.offerMeta, { color: theme.text.muted }]}
+                                numberOfLines={1}
+                              >
+                                {offer.vehicleSummary}
+                              </Text>
+                            </View>
+                            <View
+                              style={[
+                                styles.etaBadge,
+                                {
+                                  backgroundColor: theme.bg.canvas,
+                                  borderColor: theme.border.subtle
+                                }
+                              ]}
+                            >
+                              <Text style={[styles.etaBadgeText, { color: theme.text.secondary }]}>
+                                {etaMins} min
+                              </Text>
+                            </View>
+                          </View>
+
+                          <View
+                            style={[
+                              styles.offerFooterRow,
+                              { borderTopColor: theme.border.subtle }
+                            ]}
+                          >
+                            <View>
+                              <Text style={[styles.offerFareLabel, { color: theme.text.muted }]}>
+                                DRIVER OFFER
+                              </Text>
+                              <Text style={[styles.offerFare, { color: theme.text.primary }]}>
+                                {formatNgnFromKobo(offer.offeredFareKobo)}
+                              </Text>
+                            </View>
+                            <RyvvButton
+                              label="Accept offer"
+                              loading={busy}
+                              onPress={() => void handleAcceptOffer(offer)}
+                              style={styles.miniAccept}
+                            />
+                          </View>
                         </View>
-                        <View style={styles.offerAction}>
-                          <Text style={[styles.offerFare, { color: theme.text.primary }]}>
-                            {formatNgnFromKobo(offer.offeredFareKobo)}
-                          </Text>
-                          <RyvvButton
-                            label="Accept"
-                            loading={busy}
-                            onPress={() => void handleAcceptOffer(offer)}
-                            style={styles.miniAccept}
-                          />
-                        </View>
-                      </View>
-                    ))
+                      );
+                    })
                   )}
                 </View>
               ) : null}
@@ -1106,11 +1287,12 @@ export default function RiderMapBookingScreen() {
         </ScrollView>
       </RyvvSheetEntrance>
 
-      {/* In-Trip Masked Chat Modal */}
+      {/* Private In-Trip Chat Modal */}
       <RyvvTripChatModal
         visible={chatOpen}
         tripId={activeTrip?.id ?? null}
         counterpartyName={assignedDriver?.fullName ?? "RYVV Driver"}
+        counterpartyAvatarUrl={assignedDriver?.avatarUrl ?? null}
         role="RIDER"
         onClose={() => setChatOpen(false)}
       />
@@ -1127,7 +1309,8 @@ export default function RiderMapBookingScreen() {
       <RyvvTripRatingModal
         visible={ratingPrompt !== null}
         tripId={ratingPrompt?.tripId ?? null}
-        subjectName={ratingPrompt?.driverName ?? "your RYVV driver"}
+        subjectName={ratingPrompt?.driverName ?? "your driver"}
+        subjectAvatarUrl={ratingPrompt?.driverAvatarUrl ?? null}
         fareLabel={ratingPrompt?.fareLabel}
         onDone={() => setRatingPrompt(null)}
       />
@@ -1416,16 +1599,29 @@ const styles = StyleSheet.create({
     padding: 12
   },
   driverAvatar: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
     alignItems: "center",
     justifyContent: "center"
+  },
+  driverAvatarImg: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 2
   },
   driverAvatarText: { color: "#FFFFFF", fontSize: 18, fontWeight: "800" },
   driverNameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
   driverName: { fontSize: 15, fontWeight: "800", flexShrink: 1 },
   driverRating: { fontSize: 12.5, fontWeight: "800" },
+  newDriverPill: {
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5
+  },
+  newDriverText: { fontSize: 10.5, fontWeight: "800", letterSpacing: 0.3 },
   driverVeh: { fontSize: 12, marginTop: 1 },
   driverChipsRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 5 },
   plateBadge: {
@@ -1438,28 +1634,60 @@ const styles = StyleSheet.create({
   etaText: { fontSize: 11.5, fontWeight: "800" },
   commBtns: { flexDirection: "row", gap: 6 },
   commBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 13,
     borderWidth: 1,
     alignItems: "center",
     justifyContent: "center"
   },
-  offersList: { gap: 8 },
+  offersList: { gap: 10 },
   waitingText: { fontSize: 13, lineHeight: 19 },
   offerCard: {
+    borderRadius: 20,
+    borderWidth: 1.25,
+    padding: 14,
+    gap: 12
+  },
+  offerTopRow: {
     flexDirection: "row",
     alignItems: "center",
-    borderRadius: 16,
-    borderWidth: 1,
-    padding: 12,
-    gap: 10
+    gap: 11
   },
-  offerName: { fontSize: 14, fontWeight: "800" },
-  offerMeta: { fontSize: 12, marginTop: 2 },
-  offerAction: { alignItems: "flex-end", gap: 6 },
-  offerFare: { fontSize: 16, fontWeight: "800" },
-  miniAccept: { minHeight: 36, paddingHorizontal: 14, paddingVertical: 6 },
+  offerAvatar: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  offerAvatarImg: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1.8
+  },
+  offerAvatarText: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
+  offerName: { fontSize: 15, fontWeight: "800", flexShrink: 1 },
+  offerMeta: { fontSize: 12.5, marginTop: 2 },
+  etaBadge: {
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 9,
+    paddingVertical: 4
+  },
+  etaBadgeText: { fontSize: 11.5, fontWeight: "800" },
+  offerFooterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 11,
+    gap: 12
+  },
+  offerFareLabel: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.8 },
+  offerFare: { fontSize: 20, fontWeight: "900", letterSpacing: -0.4, marginTop: 1 },
+  miniAccept: { minHeight: 42, minWidth: 132, paddingHorizontal: 18 },
   safetyDock: {
     flexDirection: "row",
     gap: 10

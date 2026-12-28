@@ -40,6 +40,7 @@ import {
 import type { Redis } from "ioredis";
 import { LockAcquisitionError, withDistributedLock } from "../../lib/locks.js";
 import { recordAuditLog } from "../audit/audit-service.js";
+import type { R2StorageService } from "../drivers/storage-service.js";
 import type { GeoMatchingService } from "../geo/geo-service.js";
 import { computeRoadRoute } from "../geo/route-provider.js";
 import { LedgerDomainError, type LedgerService } from "../ledger/ledger-service.js";
@@ -111,8 +112,15 @@ export class TripService {
     private readonly geoService: GeoMatchingService,
     private readonly realtime: RealtimeGateway,
     private readonly ledgerService?: LedgerService,
-    private readonly pushService?: PushNotificationService
+    private readonly pushService?: PushNotificationService,
+    private readonly storageService?: R2StorageService
   ) {}
+
+  private resolveAvatarUrl(raw: string | null | undefined): string | null {
+    if (!raw) return null;
+    if (this.storageService) return this.storageService.resolveAvatarUrl(raw, 3600);
+    return raw.startsWith("http://") || raw.startsWith("https://") ? raw : null;
+  }
 
   private async resolveZoneByPoint(lat: number, lng: number) {
     const [zone] = await this.db
@@ -496,7 +504,7 @@ export class TripService {
       .returning();
 
     const [driverUser] = await this.db
-      .select({ fullName: users.fullName })
+      .select({ fullName: users.fullName, avatarUrl: users.avatarUrl })
       .from(users)
       .where(eq(users.id, driverUserId))
       .limit(1);
@@ -506,12 +514,14 @@ export class TripService {
       .where(and(eq(vehicles.driverId, driver.id), eq(vehicles.isPrimary, true)))
       .limit(1);
 
-      this.realtime.emitTripOfferReceived(trip.riderId, {
+    this.realtime.emitTripOfferReceived(trip.riderId, {
       offerId: offer!.id,
       tripId: trip.id,
       driverId: driver.id,
       driverName: driverUser?.fullName ?? "RYVV Driver",
       driverRating: Number(driver.ratingAvg),
+      driverCompletedTripsCount: driver.completedTripsCount,
+      driverAvatarUrl: this.resolveAvatarUrl(driverUser?.avatarUrl),
       vehicleSummary: veh ? `${veh.color} ${veh.make} ${veh.model} (${veh.plateNumber})` : "RYVV Car",
       offeredFareKobo: offer!.offeredFareKobo,
       etaSeconds: offer!.etaSeconds,
@@ -1029,6 +1039,16 @@ export class TripService {
         .catch(() => undefined);
     }
 
+    let completedDriverName: string | undefined;
+    if (targetStatus === "COMPLETED") {
+      const [drvUser] = await this.db
+        .select({ fullName: users.fullName })
+        .from(users)
+        .where(eq(users.id, driverUserId))
+        .limit(1);
+      completedDriverName = drvUser?.fullName ?? undefined;
+    }
+
     this.realtime.emitTripStateUpdate(updated.id, updated.riderId, driverUserId, {
       tripId: updated.id,
       status: updated.status,
@@ -1036,6 +1056,7 @@ export class TripService {
       pricingMode: updated.pricingMode,
       agreedFareKobo: updated.agreedFareKobo,
       driverId: updated.driverId,
+      driverName: completedDriverName,
       updatedAtIso: updated.updatedAt.toISOString()
     });
 
@@ -1264,11 +1285,12 @@ export class TripService {
         offers: [],
         driverLocation: null,
         assignedDriver: null,
+        riderSummary: null,
         routePoints: [] as Array<{ lat: number; lng: number }>
       };
     }
 
-    const offers =
+    const rawOffers =
       activeTrip.status === "BIDDING_OPEN"
         ? await this.db
             .select()
@@ -1276,6 +1298,63 @@ export class TripService {
             .where(and(eq(tripOffers.tripId, activeTrip.id), eq(tripOffers.status, "PENDING")))
             .orderBy(desc(tripOffers.createdAt))
         : [];
+
+    const offerDriverIds = Array.from(new Set(rawOffers.map((o) => o.driverId)));
+    const [offerDrvRows, offerVehRows] =
+      offerDriverIds.length > 0
+        ? await Promise.all([
+            this.db
+              .select({
+                driverId: driverProfiles.id,
+                ratingAvg: driverProfiles.ratingAvg,
+                completedTripsCount: driverProfiles.completedTripsCount,
+                fullName: users.fullName,
+                avatarUrl: users.avatarUrl
+              })
+              .from(driverProfiles)
+              .innerJoin(users, eq(driverProfiles.userId, users.id))
+              .where(inArray(driverProfiles.id, offerDriverIds)),
+            this.db
+              .select({
+                driverId: vehicles.driverId,
+                color: vehicles.color,
+                make: vehicles.make,
+                model: vehicles.model,
+                plateNumber: vehicles.plateNumber
+              })
+              .from(vehicles)
+              .where(and(inArray(vehicles.driverId, offerDriverIds), eq(vehicles.isPrimary, true)))
+          ])
+        : [[], []];
+
+    const offerDrvMap = new Map(offerDrvRows.map((d) => [d.driverId, d]));
+    const offerVehMap = new Map(offerVehRows.map((v) => [v.driverId, v]));
+
+    const offers = rawOffers.map((o) => {
+      const drv = offerDrvMap.get(o.driverId);
+      const veh = offerVehMap.get(o.driverId);
+      return {
+        ...o,
+        driverName: drv?.fullName ?? "RYVV Driver",
+        driverRating: drv ? Number(drv.ratingAvg) : 0,
+        driverCompletedTripsCount: drv?.completedTripsCount ?? 0,
+        driverAvatarUrl: this.resolveAvatarUrl(drv?.avatarUrl),
+        vehicleSummary: veh
+          ? `${veh.color} ${veh.make} ${veh.model} (${veh.plateNumber})`
+          : "Verified RYVV Car"
+      };
+    });
+
+    const [riderUser] = await this.db
+      .select({ fullName: users.fullName, avatarUrl: users.avatarUrl })
+      .from(users)
+      .where(eq(users.id, activeTrip.riderId))
+      .limit(1);
+
+    const riderSummary = {
+      fullName: riderUser?.fullName?.trim() || "Rider",
+      avatarUrl: this.resolveAvatarUrl(riderUser?.avatarUrl)
+    };
 
     const liveDriver = activeTrip.driverId
       ? await this.geoService.getLiveDriver(activeTrip.driverId)
@@ -1286,6 +1365,7 @@ export class TripService {
       driverId: string;
       fullName: string;
       phoneE164: string | null;
+      avatarUrl: string | null;
       ratingAvg: number;
       completedTripsCount: number;
       vehicle: {
@@ -1312,7 +1392,11 @@ export class TripService {
       if (drvRow) {
         const [[drvUser], [veh]] = await Promise.all([
           this.db
-            .select({ fullName: users.fullName, phoneE164: users.phoneE164 })
+            .select({
+              fullName: users.fullName,
+              phoneE164: users.phoneE164,
+              avatarUrl: users.avatarUrl
+            })
             .from(users)
             .where(eq(users.id, drvRow.userId))
             .limit(1),
@@ -1333,6 +1417,7 @@ export class TripService {
           driverId: drvRow.driverId,
           fullName: drvUser?.fullName ?? "RYVV Partner Driver",
           phoneE164: drvUser?.phoneE164 ?? null,
+          avatarUrl: this.resolveAvatarUrl(drvUser?.avatarUrl),
           ratingAvg: Number(drvRow.ratingAvg),
           completedTripsCount: drvRow.completedTripsCount,
           vehicle: veh ?? null
@@ -1354,7 +1439,113 @@ export class TripService {
         ? { lat: liveDriver.lat, lng: liveDriver.lng, heading: liveDriver.heading }
         : null,
       assignedDriver,
+      riderSummary,
       routePoints: activeRoute.points
+    };
+  }
+
+  /**
+   * Privacy-safe public live trip tracker payload for https://ryvv.net/track/:tripId.
+   * Exposes ONLY non-PII route/status/driver-first-name/vehicle data while active;
+   * expires automatically once the trip completes or cancels.
+   */
+  async getPublicTripShare(tripId: string) {
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip tracking link not found.");
+    }
+
+    const isActive = ACTIVE_TRIP_STATES.has(trip.status);
+    if (!isActive) {
+      return {
+        tripId: trip.id,
+        expired: true,
+        status: trip.status,
+        completedAtIso: (trip.completedAt ?? trip.cancelledAt ?? trip.updatedAt).toISOString()
+      };
+    }
+
+    const [liveDriver, activeRoute] = await Promise.all([
+      trip.driverId ? this.geoService.getLiveDriver(trip.driverId) : Promise.resolve(null),
+      computeRoadRoute({
+        redis: this.redis,
+        pickup: { lat: trip.pickupLat, lng: trip.pickupLng },
+        dropoff: { lat: trip.dropoffLat, lng: trip.dropoffLng },
+        zoneSlug: "lagos"
+      })
+    ]);
+
+    let driver: {
+      firstName: string;
+      avatarUrl: string | null;
+      completedTripsCount: number;
+      ratingAvg: number;
+      vehicleSummary: string;
+      plateNumber: string | null;
+    } | null = null;
+
+    if (trip.driverId) {
+      const [drvRow] = await this.db
+        .select({
+          userId: driverProfiles.userId,
+          ratingAvg: driverProfiles.ratingAvg,
+          completedTripsCount: driverProfiles.completedTripsCount
+        })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+
+      if (drvRow) {
+        const [[drvUser], [veh]] = await Promise.all([
+          this.db
+            .select({ fullName: users.fullName, avatarUrl: users.avatarUrl })
+            .from(users)
+            .where(eq(users.id, drvRow.userId))
+            .limit(1),
+          this.db
+            .select({
+              color: vehicles.color,
+              make: vehicles.make,
+              model: vehicles.model,
+              plateNumber: vehicles.plateNumber
+            })
+            .from(vehicles)
+            .where(and(eq(vehicles.driverId, trip.driverId), eq(vehicles.isPrimary, true)))
+            .limit(1)
+        ]);
+        const firstName = (drvUser?.fullName?.trim().split(/\s+/)[0] || "RYVV Driver").slice(0, 40);
+        driver = {
+          firstName,
+          avatarUrl: this.resolveAvatarUrl(drvUser?.avatarUrl),
+          completedTripsCount: drvRow.completedTripsCount,
+          ratingAvg: Number(drvRow.ratingAvg),
+          vehicleSummary: veh ? `${veh.color} ${veh.make} ${veh.model}` : "Verified RYVV Vehicle",
+          plateNumber: veh?.plateNumber ?? null
+        };
+      }
+    }
+
+    return {
+      tripId: trip.id,
+      expired: false,
+      status: trip.status,
+      pickupAddress: trip.pickupAddress,
+      dropoffAddress: trip.dropoffAddress,
+      pickup: { lat: trip.pickupLat, lng: trip.pickupLng },
+      dropoff: { lat: trip.dropoffLat, lng: trip.dropoffLng },
+      driverLocation: liveDriver
+        ? { lat: liveDriver.lat, lng: liveDriver.lng, heading: liveDriver.heading }
+        : null,
+      routePoints: activeRoute.points,
+      estimatedDistanceM: trip.estimatedDistanceM,
+      estimatedDurationS: trip.estimatedDurationS,
+      driver,
+      updatedAtIso: trip.updatedAt.toISOString()
     };
   }
 

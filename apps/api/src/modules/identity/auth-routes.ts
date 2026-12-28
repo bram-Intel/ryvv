@@ -28,6 +28,7 @@ import {
 } from "../../lib/crypto.js";
 import type { RedisService } from "../../lib/redis.js";
 import { recordAuditLog } from "../audit/audit-service.js";
+import type { R2StorageService } from "../drivers/storage-service.js";
 import type { createAuthGuards } from "./auth-guard.js";
 import { GoogleOAuthError, type GoogleOAuthVerifier } from "./google-oauth.js";
 import type { JwtService } from "./jwt.js";
@@ -43,10 +44,18 @@ export interface AuthRoutesDeps {
   otpDispatcher: MultiChannelOtpDispatcher;
   googleOAuthVerifier: GoogleOAuthVerifier;
   guards: ReturnType<typeof createAuthGuards>;
+  storageService?: R2StorageService;
 }
 
 export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): void {
-  const { db, redis, env, jwtService, otpDispatcher, googleOAuthVerifier, guards } = deps;
+  const { db, redis, env, jwtService, otpDispatcher, googleOAuthVerifier, guards, storageService } =
+    deps;
+
+  const formatAvatar = (raw: string | null | undefined): string | null => {
+    if (!raw) return null;
+    if (storageService) return storageService.resolveAvatarUrl(raw, 3600);
+    return raw.startsWith("http://") || raw.startsWith("https://") ? raw : null;
+  };
 
   /** POST /v1/auth/otp/request — Multi-channel OTP (WHATSAPP | SMS | EMAIL) */
   app.post("/v1/auth/otp/request", async (request, reply) => {
@@ -299,6 +308,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         phoneE164: userRecord.phoneE164,
         email: userRecord.email,
         fullName: userRecord.fullName,
+        avatarUrl: formatAvatar(userRecord.avatarUrl),
         phoneVerified: Boolean(userRecord.phoneVerifiedAt),
         emailVerified: Boolean(userRecord.emailVerifiedAt)
       }
@@ -430,6 +440,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
         phoneE164: userRecord.phoneE164,
         email: userRecord.email,
         fullName: userRecord.fullName,
+        avatarUrl: formatAvatar(userRecord.avatarUrl),
         phoneVerified: Boolean(userRecord.phoneVerifiedAt),
         emailVerified: Boolean(userRecord.emailVerifiedAt)
       }
@@ -580,14 +591,45 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       phoneE164: userRecord.phoneE164,
       email: userRecord.email,
       fullName: userRecord.fullName,
+      avatarUrl: formatAvatar(userRecord.avatarUrl),
       phoneVerified: Boolean(userRecord.phoneVerifiedAt),
       emailVerified: Boolean(userRecord.emailVerifiedAt)
     });
   });
 
-  /** PATCH /v1/auth/me — Updates current authenticated user profile details */
+  /** POST /v1/auth/me/avatar/presign — Issues private Cloudflare R2 presigned PUT URL for profile photo */
+  app.post(
+    "/v1/auth/me/avatar/presign",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      if (!storageService) {
+        return reply.code(503).send({
+          error: { code: "STORAGE_UNAVAILABLE", message: "Media upload storage is not configured." }
+        });
+      }
+      const body = (request.body ?? {}) as { contentType?: unknown };
+      const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+      const contentType =
+        typeof body.contentType === "string" && allowedTypes.has(body.contentType)
+          ? body.contentType
+          : "image/jpeg";
+
+      const presigned = storageService.createAvatarPresignedUpload({
+        userId: request.authUser!.sub,
+        contentType
+      });
+      return reply.code(200).send(presigned);
+    }
+  );
+
+  /** PATCH /v1/auth/me — Updates current authenticated user profile details & avatar */
   app.patch("/v1/auth/me", { preHandler: [guards.requireAuth] }, async (request, reply) => {
-    const body = (request.body ?? {}) as { fullName?: unknown; email?: unknown };
+    const userId = request.authUser!.sub;
+    const body = (request.body ?? {}) as {
+      fullName?: unknown;
+      email?: unknown;
+      avatarStorageKey?: unknown;
+    };
     const fullName =
       typeof body.fullName === "string" && body.fullName.trim().length >= 2
         ? body.fullName.trim().slice(0, 120)
@@ -596,19 +638,28 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       typeof body.email === "string" && body.email.includes("@")
         ? body.email.trim().toLowerCase().slice(0, 160)
         : undefined;
+    const avatarStorageKey =
+      typeof body.avatarStorageKey === "string" &&
+      body.avatarStorageKey.startsWith(`avatars/${userId}/`) &&
+      body.avatarStorageKey.length <= 240
+        ? `r2:${body.avatarStorageKey}`
+        : undefined;
 
-    if (!fullName && !email) {
+    if (!fullName && !email && !avatarStorageKey) {
       return reply.code(400).send({
-        error: { code: "VALIDATION_ERROR", message: "Provide a valid fullName or email to update." }
+        error: {
+          code: "VALIDATION_ERROR",
+          message: "Provide a valid fullName, email, or avatarStorageKey to update."
+        }
       });
     }
 
-    const userId = request.authUser!.sub;
     const [updated] = await db
       .update(users)
       .set({
         ...(fullName ? { fullName } : {}),
         ...(email ? { email } : {}),
+        ...(avatarStorageKey ? { avatarUrl: avatarStorageKey } : {}),
         updatedAt: new Date()
       })
       .where(eq(users.id, userId))
@@ -626,6 +677,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
       phoneE164: updated.phoneE164,
       email: updated.email,
       fullName: updated.fullName,
+      avatarUrl: formatAvatar(updated.avatarUrl),
       phoneVerified: Boolean(updated.phoneVerifiedAt),
       emailVerified: Boolean(updated.emailVerifiedAt)
     });

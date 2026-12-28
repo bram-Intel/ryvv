@@ -65,6 +65,53 @@ export function registerFinanceRoutes(app: FastifyInstance, deps: FinanceRoutesD
       riderWalletAccountCode(userId)
     );
     const statement = await ledgerService.getUserStatement(userId, 25);
+    const userAccountIdSet = new Set(statement.accounts.map((a) => a.id));
+
+    const formatEntryDescription = (entryType: string, reference: string | null): string => {
+      switch (entryType) {
+        case "CASH_COMMISSION_ACCRUAL":
+          return "Platform commission on cash trip";
+        case "CASH_STATE_LEVY_ACCRUAL":
+          return "Lagos State ₦20 road levy";
+        case "DRIVER_NET_PAYOUT":
+        case "DIRECT_PAYSTACK_DRIVER_NET":
+          return "Net driver payout from digital trip";
+        case "DRIVER_COMMISSION_SETTLEMENT":
+          return "Paystack commission settlement";
+        case "RIDER_WALLET_TOPUP":
+          return "Paystack wallet top-up";
+        case "ESCROW_HOLD":
+          return "Trip fare held in escrow";
+        case "ESCROW_REFUND":
+          return "Escrow refund on cancelled trip";
+        default:
+          return reference ? `Ref ${reference}` : "Account ledger entry";
+      }
+    };
+
+    const formattedEntries = statement.entries.map((entry) => {
+      const meta = (entry.metadata ?? {}) as { leg?: string; type?: string; reason?: string };
+      const rawType = meta.leg ?? meta.type ?? "LEDGER_ENTRY";
+      const isCreditToUser = userAccountIdSet.has(entry.creditAccountId);
+      const isDebitFromUser = userAccountIdSet.has(entry.debitAccountId);
+      const rawAmount = Number(entry.amountKobo ?? 0);
+      const signedAmountKobo =
+        isCreditToUser && !isDebitFromUser
+          ? Math.abs(rawAmount)
+          : isDebitFromUser && !isCreditToUser
+            ? -Math.abs(rawAmount)
+            : rawAmount;
+
+      return {
+        id: entry.id,
+        amountKobo: signedAmountKobo,
+        entryType: String(rawType),
+        description: meta.reason ?? formatEntryDescription(String(rawType), entry.reference),
+        reference: entry.reference,
+        tripId: entry.tripId,
+        createdAt: entry.createdAt instanceof Date ? entry.createdAt.toISOString() : String(entry.createdAt)
+      };
+    });
 
     if (role === "DRIVER") {
       const earningsBalanceKobo = await ledgerService.getAccountBalanceKobo(
@@ -99,13 +146,13 @@ export function registerFinanceRoutes(app: FastifyInstance, deps: FinanceRoutesD
           debtCeilingKobo,
           dispatchBlockedByDebt: commissionOwedKobo >= debtCeilingKobo
         },
-        recentEntries: statement.entries
+        recentEntries: formattedEntries
       };
     }
 
     return {
       walletBalanceKobo,
-      recentEntries: statement.entries
+      recentEntries: formattedEntries
     };
   });
 

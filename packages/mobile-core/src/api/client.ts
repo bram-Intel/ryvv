@@ -20,6 +20,7 @@ export interface AuthUser {
   phoneE164: string | null;
   email: string | null;
   fullName: string | null;
+  avatarUrl?: string | null;
   phoneVerified: boolean;
   emailVerified: boolean;
 }
@@ -135,12 +136,18 @@ export interface TripOfferRecord {
   etaSeconds: number;
   status: string;
   expiresAt: string;
+  driverName?: string;
+  driverRating?: number;
+  driverCompletedTripsCount?: number;
+  driverAvatarUrl?: string | null;
+  vehicleSummary?: string;
 }
 
 export interface AssignedDriverSummary {
   driverId: string;
   fullName: string;
   phoneE164: string | null;
+  avatarUrl?: string | null;
   ratingAvg: number;
   completedTripsCount: number;
   vehicle: {
@@ -157,6 +164,7 @@ export interface ActiveTripResponse {
   offers: TripOfferRecord[];
   driverLocation: { lat: number; lng: number; heading?: number } | null;
   assignedDriver?: AssignedDriverSummary | null;
+  riderSummary?: { fullName: string; avatarUrl: string | null } | null;
   routePoints?: GeoPoint[];
 }
 
@@ -441,11 +449,21 @@ export class RyvvMobileApiClient {
     return this.request<AuthUser>("/v1/auth/me");
   }
 
-  updateProfile(input: { fullName?: string; email?: string }) {
+  updateProfile(input: { fullName?: string; email?: string; avatarStorageKey?: string }) {
     return this.request<AuthUser>("/v1/auth/me", {
       method: "PATCH",
       body: input
     });
+  }
+
+  presignAvatarUpload(contentType = "image/jpeg") {
+    return this.request<{ uploadUrl: string; storageKey: string; expiresInSeconds: number }>(
+      "/v1/auth/me/avatar/presign",
+      {
+        method: "POST",
+        body: { contentType }
+      }
+    );
   }
 
   deleteAccount() {

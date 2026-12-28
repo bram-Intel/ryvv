@@ -20,6 +20,8 @@ export interface TripOfferPayload {
   driverId: string;
   driverName: string;
   driverRating: number;
+  driverCompletedTripsCount?: number;
+  driverAvatarUrl?: string | null;
   vehicleSummary: string;
   offeredFareKobo: number;
   etaSeconds: number;
@@ -34,6 +36,7 @@ export interface TripStateUpdatePayload {
   pricingMode: ResolvedTripPricingMode;
   agreedFareKobo: number | null;
   driverId: string | null;
+  driverName?: string;
   pickupPin?: string;
   updatedAtIso: string;
 }
