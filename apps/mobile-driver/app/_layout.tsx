@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
+import { useDriverPushRegistration } from "../src/notifications/usePushRegistration";
 import { DRIVER_SESSION_STORAGE_KEY } from "../src/tasks/background-location";
 
 const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
@@ -30,6 +31,7 @@ if (sentryDsn) {
 
 function DriverNavigator() {
   const { isDark, theme } = useRyvvTheme();
+  useDriverPushRegistration();
   return (
     <>
       <StatusBar style={isDark ? "light" : "dark"} />

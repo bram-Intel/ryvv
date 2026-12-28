@@ -14,6 +14,7 @@
   "dependencies": {
     "@ryvv/shared": "workspace:*",
     "@ryvv/ui-tokens": "workspace:*",
+    "@sentry/nextjs": "^11.29.0",
     "lucide-react": "^0.469.0",
     "next": "^15.1.6",
     "react": "^19.0.0",

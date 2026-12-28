@@ -57,7 +57,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: "pnpm"
 
       - name: Install dependencies
@@ -76,3 +76,13 @@ jobs:
 
       - name: Test (Unit + Live Integration)
         run: pnpm test
+
+      - name: Publish Sentry Release (main branch when SENTRY_AUTH_TOKEN is set)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SENTRY_AUTH_TOKEN != ''
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+        run: |
+          RELEASE="ryvv@${GITHUB_SHA::8}"
+          npx -y sentry@latest release create "ryvv-jv/${RELEASE}" --project ryvv-api --project ryvv-web --project ryvv-admin --project ryvv-rider --project ryvv-driver
+          npx -y sentry@latest release set-commits "ryvv-jv/${RELEASE}" --auto || true
+          npx -y sentry@latest release finalize "ryvv-jv/${RELEASE}"

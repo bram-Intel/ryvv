@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
+import { useRiderPushRegistration } from "../src/notifications/usePushRegistration";
 
 const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
 const isNativeBuild =
@@ -29,6 +30,7 @@ if (sentryDsn) {
 
 function RiderNavigator() {
   const { isDark, theme } = useRyvvTheme();
+  useRiderPushRegistration();
   return (
     <>
       <StatusBar style={isDark ? "light" : "dark"} />
