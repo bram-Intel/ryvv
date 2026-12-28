@@ -43,6 +43,7 @@ import { recordAuditLog } from "../audit/audit-service.js";
 import type { GeoMatchingService } from "../geo/geo-service.js";
 import { computeRoadRoute } from "../geo/route-provider.js";
 import { LedgerDomainError, type LedgerService } from "../ledger/ledger-service.js";
+import type { PushNotificationService } from "../notifications/push-service.js";
 import type { RealtimeGateway } from "../realtime/socket-gateway.js";
 import { sendTripReceiptEmail } from "./receipt-mailer.js";
 
@@ -109,7 +110,8 @@ export class TripService {
     private readonly redis: Redis,
     private readonly geoService: GeoMatchingService,
     private readonly realtime: RealtimeGateway,
-    private readonly ledgerService?: LedgerService
+    private readonly ledgerService?: LedgerService,
+    private readonly pushService?: PushNotificationService
   ) {}
 
   private async resolveZoneByPoint(lat: number, lng: number) {
@@ -504,7 +506,7 @@ export class TripService {
       .where(and(eq(vehicles.driverId, driver.id), eq(vehicles.isPrimary, true)))
       .limit(1);
 
-    this.realtime.emitTripOfferReceived(trip.riderId, {
+      this.realtime.emitTripOfferReceived(trip.riderId, {
       offerId: offer!.id,
       tripId: trip.id,
       driverId: driver.id,
@@ -516,6 +518,14 @@ export class TripService {
       status: offer!.status,
       expiresAtIso: offer!.expiresAt.toISOString()
     });
+
+    void this.pushService
+      ?.sendToUser(trip.riderId, {
+        title: "New RYVV Driver Offer",
+        body: `${driverUser?.fullName ?? "A driver"} offered ₦${Math.round(offer!.offeredFareKobo / 100).toLocaleString("en-NG")} (~${Math.max(1, Math.round(offer!.etaSeconds / 60))} min away).`,
+        data: { tripId: trip.id, type: "TRIP_OFFER" }
+      })
+      .catch(() => undefined);
 
     return { offer: offer!, idempotentReplay: false };
   }
@@ -1029,6 +1039,24 @@ export class TripService {
       updatedAtIso: updated.updatedAt.toISOString()
     });
 
+    if (targetStatus === "DRIVER_ARRIVED") {
+      void this.pushService
+        ?.sendToUser(updated.riderId, {
+          title: "Your RYVV driver has arrived",
+          body: `Meet your driver at ${updated.pickupAddress} and share your 4-digit PIN.`,
+          data: { tripId: updated.id, type: "DRIVER_ARRIVED" }
+        })
+        .catch(() => undefined);
+    } else if (targetStatus === "COMPLETED") {
+      void this.pushService
+        ?.sendToUser(updated.riderId, {
+          title: "RYVV Trip Completed",
+          body: `You've arrived at ${updated.dropoffAddress}. Tap to rate your driver.`,
+          data: { tripId: updated.id, type: "TRIP_COMPLETED" }
+        })
+        .catch(() => undefined);
+    }
+
     return { trip: updated };
   }
 
@@ -1450,6 +1478,18 @@ export class TripService {
     };
 
     this.realtime.emitTripChatMessage(trip.id, trip.riderId, driverUserId, payload);
+
+    const recipientUserId = userId === trip.riderId ? driverUserId : trip.riderId;
+    if (recipientUserId) {
+      void this.pushService
+        ?.sendToUser(recipientUserId, {
+          title: `Message from ${payload.senderName}`,
+          body: payload.body,
+          data: { tripId: trip.id, type: "TRIP_CHAT" }
+        })
+        .catch(() => undefined);
+    }
+
     return { message: payload };
   }
 

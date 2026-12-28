@@ -19,6 +19,8 @@ import { MultiChannelOtpDispatcher } from "./modules/identity/otp-providers.js";
 import { registerFinanceRoutes } from "./modules/ledger/finance-routes.js";
 import { LedgerService } from "./modules/ledger/ledger-service.js";
 import { PaystackGateway } from "./modules/ledger/payment-gateway.js";
+import { registerPushRoutes } from "./modules/notifications/push-routes.js";
+import { PushNotificationService } from "./modules/notifications/push-service.js";
 import { createRealtimeGateway, type RealtimeGateway } from "./modules/realtime/socket-gateway.js";
 import { registerTripRoutes } from "./modules/rides/trip-routes.js";
 import { TripService } from "./modules/rides/trip-service.js";
@@ -63,6 +65,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const storageService = new R2StorageService(env);
     const ledgerService = new LedgerService(dbConn.db);
     const paymentGateway = new PaystackGateway(env);
+    const pushService = new PushNotificationService(dbConn.db, env);
 
     realtime = createRealtimeGateway({
       httpServer: app.server,
@@ -78,7 +81,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       redis.client,
       geoService,
       realtime,
-      ledgerService
+      ledgerService,
+      pushService
     );
 
     registerAuthRoutes(app, {
@@ -88,6 +92,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       jwtService,
       otpDispatcher,
       googleOAuthVerifier,
+      guards
+    });
+
+    registerPushRoutes(app, {
+      pushService,
       guards
     });
 

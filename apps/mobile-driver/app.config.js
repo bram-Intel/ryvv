@@ -14,14 +14,33 @@ const iosServicesFile =
     ? "./GoogleService-Info.plist"
     : undefined);
 
+const androidMapsKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY;
+const iosMapsKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_IOS_KEY;
+
 module.exports = {
   ...baseConfig,
   android: {
     ...baseConfig.android,
-    ...(androidServicesFile ? { googleServicesFile: androidServicesFile } : {})
+    ...(androidServicesFile ? { googleServicesFile: androidServicesFile } : {}),
+    ...(androidMapsKey
+      ? {
+          config: {
+            ...(baseConfig.android?.config ?? {}),
+            googleMaps: { apiKey: androidMapsKey }
+          }
+        }
+      : {})
   },
   ios: {
     ...baseConfig.ios,
-    ...(iosServicesFile ? { googleServicesFile: iosServicesFile } : {})
+    ...(iosServicesFile ? { googleServicesFile: iosServicesFile } : {}),
+    ...(iosMapsKey
+      ? {
+          config: {
+            ...(baseConfig.ios?.config ?? {}),
+            googleMapsApiKey: iosMapsKey
+          }
+        }
+      : {})
   }
 };

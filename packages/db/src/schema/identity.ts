@@ -77,3 +77,21 @@ export const refreshSessions = pgTable(
     index("idx_refresh_sessions_family").on(table.familyId)
   ]
 );
+
+/** Device push notification tokens for Firebase FCM HTTP v1 & Expo Go testing */
+export const devicePushTokens = pgTable(
+  "device_push_tokens",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    platform: varchar("platform", { length: 16 }).notNull(),
+    appRole: userRoleEnum("app_role").notNull(),
+    provider: varchar("provider", { length: 16 }).notNull().default("fcm"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow()
+  },
+  (table) => [index("idx_device_push_tokens_user").on(table.userId)]
+);

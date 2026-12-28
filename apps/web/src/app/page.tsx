@@ -346,6 +346,15 @@ export default function HomePage() {
               <Link href="/early-access?role=fleet" className="hover:text-ink-accent">
                 Fleet Partners
               </Link>
+              <Link href="/privacy" className="hover:text-ink-accent">
+                Privacy
+              </Link>
+              <Link href="/terms" className="hover:text-ink-accent">
+                Terms
+              </Link>
+              <Link href="/delete-account" className="hover:text-ink-accent">
+                Delete Account
+              </Link>
             </div>
             <p className="text-xs text-ink-muted">
               © {new Date().getFullYear()} RYVV Technologies Limited. Launching first in Lagos,

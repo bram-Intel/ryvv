@@ -32,6 +32,10 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().default("RYVV <no-reply@send.ryvv.net>"),
   /** Comma-separated Google OAuth 2.0 Client IDs (Web, Android, iOS) for server-side ID token verification */
   GOOGLE_OAUTH_CLIENT_IDS: z.string().optional(),
+  /** Firebase Cloud Messaging HTTP v1 service account (free tier, no billing card required) */
+  FIREBASE_PROJECT_ID: z.string().optional(),
+  FIREBASE_CLIENT_EMAIL: z.string().optional(),
+  FIREBASE_PRIVATE_KEY: z.string().optional(),
   R2_ACCOUNT_ID: z.string().optional(),
   R2_ACCESS_KEY_ID: z.string().optional(),
   R2_SECRET_ACCESS_KEY: z.string().optional(),
