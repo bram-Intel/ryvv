@@ -1253,12 +1253,14 @@ export class TripService {
     const activeStatuses = Array.from(ACTIVE_TRIP_STATES);
     let activeTrip: typeof trips.$inferSelect | undefined;
 
+    let driverRowForOpen: typeof driverProfiles.$inferSelect | undefined;
     if (role === "DRIVER") {
       const [driver] = await this.db
-        .select({ id: driverProfiles.id })
+        .select()
         .from(driverProfiles)
         .where(eq(driverProfiles.userId, userId))
         .limit(1);
+      driverRowForOpen = driver;
 
       if (driver) {
         const [found] = await this.db
@@ -1280,9 +1282,134 @@ export class TripService {
     }
 
     if (!activeTrip) {
+      // For approved online drivers with no active trip, surface any live nearby waiting requests
+      // (covers reconnects, app reloads, or going online shortly after a rider requested).
+      const openRequests: Array<{
+        tripId: string;
+        pricingMode: ResolvedTripPricingMode;
+        pickupAddress: string;
+        dropoffAddress: string;
+        pickup: { lat: number; lng: number };
+        dropoff: { lat: number; lng: number };
+        proposedFareKobo: number;
+        distanceMeters: number;
+        expiresAtIso: string;
+        earningsBreakdown: {
+          grossFareKobo: number;
+          commissionBps: number;
+          commissionSource: string;
+          commissionLabel: string;
+          platformCommissionKobo: number;
+          stateLevyKobo: number;
+          driverNetKobo: number;
+        };
+      }> = [];
+
+      if (
+        role === "DRIVER" &&
+        driverRowForOpen &&
+        driverRowForOpen.status === "APPROVED" &&
+        driverRowForOpen.isOnline
+      ) {
+        const [[primaryVeh], [zoneRow], liveDrv] = await Promise.all([
+          this.db
+            .select({ categoryId: vehicles.categoryId })
+            .from(vehicles)
+            .where(and(eq(vehicles.driverId, driverRowForOpen.id), eq(vehicles.isPrimary, true)))
+            .limit(1),
+          this.db
+            .select({ stateLevyKobo: serviceZones.stateLevyKobo })
+            .from(serviceZones)
+            .where(eq(serviceZones.id, driverRowForOpen.zoneId))
+            .limit(1),
+          this.geoService.getLiveDriver(driverRowForOpen.id)
+        ]);
+
+        if (primaryVeh) {
+          const cutoff = new Date(Date.now() - 5 * 60_000);
+          const [[catRow], waitingTrips] = await Promise.all([
+            this.db
+              .select({
+                commissionBps: vehicleCategories.commissionBps,
+                promoCommissionBps: vehicleCategories.promoCommissionBps,
+                promoLabel: vehicleCategories.promoLabel,
+                promoStartsAt: vehicleCategories.promoStartsAt,
+                promoEndsAt: vehicleCategories.promoEndsAt
+              })
+              .from(vehicleCategories)
+              .where(eq(vehicleCategories.id, primaryVeh.categoryId))
+              .limit(1),
+            this.db
+              .select()
+              .from(trips)
+              .where(
+                and(
+                  eq(trips.zoneId, driverRowForOpen.zoneId),
+                  eq(trips.categoryId, primaryVeh.categoryId),
+                  inArray(trips.status, ["BIDDING_OPEN", "DISPATCHING"]),
+                  sql`${trips.createdAt} >= ${cutoff}`
+                )
+              )
+              .orderBy(desc(trips.createdAt))
+              .limit(6)
+          ]);
+
+          const now = new Date();
+          const stateLevyKobo = zoneRow?.stateLevyKobo ?? 0;
+          const effective = resolveEffectiveCommissionBps({
+            categoryStandardBps: catRow?.commissionBps ?? 1_500,
+            promoCommissionBps: catRow?.promoCommissionBps,
+            promoLabel: catRow?.promoLabel,
+            promoStartsAt: catRow?.promoStartsAt,
+            promoEndsAt: catRow?.promoEndsAt,
+            driverLoyaltyBps: driverRowForOpen.loyaltyCommissionBps,
+            driverLoyaltyLabel: driverRowForOpen.loyaltyLabel,
+            now
+          });
+
+          for (const t of waitingTrips) {
+            if (liveDrv) {
+              const distToPickup = haversineDistanceMeters(
+                { lat: liveDrv.lat, lng: liveDrv.lng },
+                { lat: t.pickupLat, lng: t.pickupLng }
+              );
+              if (distToPickup > 15_000) continue;
+            }
+            const split = computeSettlementSplit(
+              t.proposedFareKobo,
+              effective.appliedCommissionBps,
+              stateLevyKobo
+            );
+            openRequests.push({
+              tripId: t.id,
+              pricingMode: t.pricingMode,
+              pickupAddress: t.pickupAddress,
+              dropoffAddress: t.dropoffAddress,
+              pickup: { lat: t.pickupLat, lng: t.pickupLng },
+              dropoff: { lat: t.dropoffLat, lng: t.dropoffLng },
+              proposedFareKobo: t.proposedFareKobo,
+              distanceMeters: t.estimatedDistanceM,
+              expiresAtIso: new Date(
+                t.createdAt.getTime() + REQUEST_EXPIRY_SECONDS * 1_000
+              ).toISOString(),
+              earningsBreakdown: {
+                grossFareKobo: t.proposedFareKobo,
+                commissionBps: effective.appliedCommissionBps,
+                commissionSource: effective.source,
+                commissionLabel: effective.label,
+                platformCommissionKobo: split.platformCommissionKobo,
+                stateLevyKobo: split.stateLevyKobo,
+                driverNetKobo: split.driverNetKobo
+              }
+            });
+          }
+        }
+      }
+
       return {
         activeTrip: null,
         offers: [],
+        openRequests,
         driverLocation: null,
         assignedDriver: null,
         riderSummary: null,

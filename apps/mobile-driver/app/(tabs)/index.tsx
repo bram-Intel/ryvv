@@ -132,6 +132,15 @@ export default function DriverDispatchScreen() {
       setActiveRoutePoints(active.routePoints ?? []);
       if (active.activeTrip) {
         socket.joinTripRoom(active.activeTrip.id);
+        setIncomingRequests([]);
+      } else if (active.openRequests && active.openRequests.length > 0) {
+        setIncomingRequests((prev) => {
+          const map = new Map(prev.map((r) => [r.tripId, r]));
+          for (const req of active.openRequests!) {
+            map.set(req.tripId, req as IncomingTripRequest);
+          }
+          return Array.from(map.values());
+        });
       }
     } catch {
       // ignore offline
@@ -167,28 +176,68 @@ export default function DriverDispatchScreen() {
     return () => clearTimeout(timer);
   }, [banner]);
 
-  // Center Driver map on the driver's real live GPS coordinates
+  // Center Driver map on real live GPS AND keep Redis geo-presence alive while Online
   useEffect(() => {
-    if (Platform.OS === "web") return;
-    let active = true;
-    void (async () => {
-      try {
-        const perm = await Location.getForegroundPermissionsAsync();
-        if (perm.status !== "granted") return;
-        const pos = await Location.getCurrentPositionAsync({
-          accuracy: Location.Accuracy.Balanced
-        });
-        if (active) {
-          setDriverCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+    if (!isOnline) {
+      if (Platform.OS === "web") return;
+      let active = true;
+      void (async () => {
+        try {
+          const perm = await Location.getForegroundPermissionsAsync();
+          if (perm.status !== "granted") return;
+          const pos = await Location.getCurrentPositionAsync({
+            accuracy: Location.Accuracy.Balanced
+          });
+          if (active) {
+            setDriverCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+          }
+        } catch {
+          // keep Lagos anchor
         }
-      } catch {
-        // fallback stays anchored to Lagos
+      })();
+      return () => {
+        active = false;
+      };
+    }
+
+    // While Online: send immediate GPS heartbeat + refresh every 15s so driver NEVER expires out of Redis!
+    let active = true;
+    const sendHeartbeat = async () => {
+      let nextCoords = driverCoords;
+      if (Platform.OS !== "web") {
+        try {
+          const perm = await Location.getForegroundPermissionsAsync();
+          if (perm.status === "granted") {
+            const pos = await Location.getCurrentPositionAsync({
+              accuracy: Location.Accuracy.Balanced
+            });
+            nextCoords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+            if (active) setDriverCoords(nextCoords);
+          }
+        } catch {
+          // use last known coords
+        }
       }
-    })();
+      if (!active) return;
+      const ping = {
+        lat: nextCoords.lat,
+        lng: nextCoords.lng,
+        timestampMs: Date.now()
+      };
+      if (socket.raw?.connected) {
+        socket.raw.emit("driver:location:ping", ping);
+      } else {
+        void api.sendLocationPing(ping).catch(() => undefined);
+      }
+    };
+
+    void sendHeartbeat();
+    const timer = setInterval(() => void sendHeartbeat(), 15_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
-  }, [isOnline]);
+  }, [api, isOnline, socket, socketConnected]);
 
   // Adaptive battery-aware GPS cadence: High 4s during active trips, Balanced 10s when waiting
   useEffect(() => {

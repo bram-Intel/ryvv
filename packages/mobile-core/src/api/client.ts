@@ -159,9 +159,31 @@ export interface AssignedDriverSummary {
   } | null;
 }
 
+export interface OpenTripRequestSummary {
+  tripId: string;
+  pricingMode: ResolvedTripPricingMode;
+  pickupAddress: string;
+  dropoffAddress: string;
+  pickup: GeoPoint;
+  dropoff: GeoPoint;
+  proposedFareKobo: number;
+  distanceMeters: number;
+  expiresAtIso: string;
+  earningsBreakdown?: {
+    grossFareKobo: number;
+    commissionBps: number;
+    commissionSource: string;
+    commissionLabel: string;
+    platformCommissionKobo: number;
+    stateLevyKobo: number;
+    driverNetKobo: number;
+  };
+}
+
 export interface ActiveTripResponse {
   activeTrip: TripRecord | null;
   offers: TripOfferRecord[];
+  openRequests?: OpenTripRequestSummary[];
   driverLocation: { lat: number; lng: number; heading?: number } | null;
   assignedDriver?: AssignedDriverSummary | null;
   riderSummary?: { fullName: string; avatarUrl: string | null } | null;
