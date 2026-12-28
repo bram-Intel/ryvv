@@ -39,6 +39,7 @@ import {
   fetchZones,
   forceCancelTrip,
   resolveIncident,
+  reviewDriverDocument,
   runExpiredDocSweep,
   toggleZonePricingMode,
   updateCategoryCommission,
@@ -350,17 +351,59 @@ export function OpsDashboard({
   };
 
   // ---- Driver KYC & Loyalty Governance Mutations ----
-  const handleDriverAction = (driver: AdminDriverRow, nextStatus: DriverStatus) => {
+  const handleReviewDoc = async (
+    driverId: string,
+    docId: string,
+    decision: "APPROVED" | "REJECTED"
+  ) => {
+    setBusyKey(`doc:${docId}`);
+    try {
+      await reviewDriverDocument(
+        session.accessToken,
+        driverId,
+        docId,
+        decision,
+        decision === "REJECTED" ? "Document illegible or invalid — please re-upload" : undefined
+      );
+      const refreshed = await fetchDriverDocuments(session.accessToken, driverId);
+      setKycViewer(refreshed);
+      showToast("ok", `Document marked ${decision}.`);
+    } catch (err) {
+      showToast("err", (err as Error).message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleDriverAction = (
+    driver: AdminDriverRow,
+    nextStatus: DriverStatus,
+    options?: { approvePendingDocsFirst?: AdminDriverDocumentsResponse["documents"] }
+  ) => {
     const isDestructive = nextStatus === "SUSPENDED" || nextStatus === "REJECTED";
+    const pendingDocs =
+      options?.approvePendingDocsFirst?.filter((d) => d.status !== "APPROVED") ?? [];
     requestConfirmation({
       title: `${nextStatus === "APPROVED" ? "Approve" : "Suspend"} ${driver.fullName ?? "Driver"}?`,
       description:
         nextStatus === "APPROVED"
-          ? "Approving unlocks live Lagos dispatch and background GPS matching for this driver."
+          ? pendingDocs.length > 0
+            ? `This will approve ${pendingDocs.length} remaining document(s) and unlock live Lagos dispatch for this driver.`
+            : "Approving unlocks live Lagos dispatch and background GPS matching for this driver."
           : "Suspending immediately blocks dispatch and removes the driver from live Redis GEO matching.",
-      changes: [{ label: "Driver Status", before: driver.status, after: nextStatus }],
+      changes: [
+        ...(pendingDocs.length > 0
+          ? [{ label: "KYC Documents", before: `${pendingDocs.length} pending`, after: "All Approved" }]
+          : []),
+        { label: "Driver Status", before: driver.status, after: nextStatus }
+      ],
       impactNotice: "Action is written to immutable audit_logs with actor identity and timestamp.",
-      confirmLabel: nextStatus === "APPROVED" ? "Approve Driver" : "Suspend Driver",
+      confirmLabel:
+        nextStatus === "APPROVED"
+          ? pendingDocs.length > 0
+            ? "Approve All Docs & Activate Driver"
+            : "Approve Driver"
+          : "Suspend Driver",
       tone: isDestructive ? "danger" : "primary",
       requireReason: isDestructive,
       reasonPlaceholder: isDestructive
@@ -369,12 +412,21 @@ export function OpsDashboard({
       onConfirm: async (reason) => {
         setBusyKey(`drv:${driver.driverId}`);
         try {
+          for (const doc of pendingDocs) {
+            await reviewDriverDocument(session.accessToken, driver.driverId, doc.id, "APPROVED");
+          }
           await updateDriverStatus(session.accessToken, driver.driverId, nextStatus, reason || undefined);
           setKycViewer(null);
           await loadAll();
           showToast("ok", `${driver.fullName ?? "Driver"} updated to ${nextStatus}.`);
         } catch (err) {
-          showToast("err", (err as Error).message);
+          const msg = (err as Error).message;
+          if (nextStatus === "APPROVED" && msg.toLowerCase().includes("required city kyc")) {
+            showToast("err", "Inspect and approve the driver's documents first.");
+            await handleOpenKycViewer(driver.driverId);
+          } else {
+            showToast("err", msg);
+          }
         } finally {
           setBusyKey(null);
         }
@@ -1340,26 +1392,63 @@ export function OpsDashboard({
                         </span>
                       )}
                     </div>
-                    <div className="flex items-center justify-between gap-2 p-3.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-extrabold text-ink-primary">
-                          {doc.docType.replace(/_/g, " ")}
-                        </p>
-                        <p className="text-[11px] text-ink-muted">
-                          {doc.status}
-                          {doc.expiresAt
-                            ? ` · Exp ${new Date(doc.expiresAt).toLocaleDateString()}`
-                            : ""}
-                        </p>
+                    <div className="space-y-2.5 p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-extrabold text-ink-primary">
+                            {doc.docType.replace(/_/g, " ")}
+                          </p>
+                          <p className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                            <span
+                              className={`font-extrabold ${
+                                doc.status === "APPROVED"
+                                  ? "text-emerald-500"
+                                  : doc.status === "REJECTED"
+                                    ? "text-red-400"
+                                    : "text-amber-400"
+                              }`}
+                            >
+                              {doc.status}
+                            </span>
+                            {doc.expiresAt ? (
+                              <span className="text-ink-muted">
+                                · Exp {new Date(doc.expiresAt).toLocaleDateString()}
+                              </span>
+                            ) : null}
+                          </p>
+                        </div>
+                        <a
+                          href={doc.viewUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-lg border border-line-brand bg-tint px-2.5 py-1 text-[11px] font-bold text-ink-accent"
+                        >
+                          Full view <ExternalLink className="h-3 w-3" />
+                        </a>
                       </div>
-                      <a
-                        href={doc.viewUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-line-brand bg-tint px-2.5 py-1 text-[11px] font-bold text-ink-accent"
-                      >
-                        Full view <ExternalLink className="h-3 w-3" />
-                      </a>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          disabled={busyKey === `doc:${doc.id}` || doc.status === "APPROVED"}
+                          onClick={() =>
+                            void handleReviewDoc(kycViewer.driver.driverId, doc.id, "APPROVED")
+                          }
+                          className="flex-1 rounded-xl border border-emerald-500/40 bg-emerald-500/15 py-1.5 text-[11px] font-extrabold text-emerald-400 transition hover:bg-emerald-500/25 disabled:opacity-45"
+                        >
+                          {doc.status === "APPROVED" ? "Approved ✓" : "Approve Doc"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyKey === `doc:${doc.id}` || doc.status === "REJECTED"}
+                          onClick={() =>
+                            void handleReviewDoc(kycViewer.driver.driverId, doc.id, "REJECTED")
+                          }
+                          className="rounded-xl border border-red-500/35 bg-red-500/10 px-3 py-1.5 text-[11px] font-bold text-red-400 transition hover:bg-red-500/20 disabled:opacity-45"
+                        >
+                          Reject
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -1379,11 +1468,15 @@ export function OpsDashboard({
                   type="button"
                   onClick={() => {
                     const row = drivers.find((d) => d.driverId === kycViewer.driver.driverId);
-                    if (row) handleDriverAction(row, "APPROVED");
+                    if (row) {
+                      handleDriverAction(row, "APPROVED", {
+                        approvePendingDocsFirst: kycViewer.documents
+                      });
+                    }
                   }}
                   className="ryvv-cta-gradient rounded-full px-5 py-2.5 text-xs font-bold text-white"
                 >
-                  Approve Driver Now
+                  Approve All Docs &amp; Activate Driver
                 </button>
               ) : null}
             </div>

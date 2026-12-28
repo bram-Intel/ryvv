@@ -366,6 +366,27 @@ export async function fetchDriverDocuments(
   return parseJson<AdminDriverDocumentsResponse>(res);
 }
 
+export async function reviewDriverDocument(
+  token: string,
+  driverId: string,
+  docId: string,
+  decision: "APPROVED" | "REJECTED",
+  rejectionReason?: string
+): Promise<{ document: { id: string; status: string } }> {
+  const res = await fetch(`/api/v1/admin/drivers/${driverId}/documents/${docId}/review`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      decision,
+      ...(rejectionReason ? { rejectionReason } : {})
+    })
+  });
+  return parseJson<{ document: { id: string; status: string } }>(res);
+}
+
 export async function downloadDriverRegistryCsv(token: string, zoneId?: string): Promise<void> {
   const params = new URLSearchParams({ format: "csv" });
   if (zoneId) params.set("zoneId", zoneId);
