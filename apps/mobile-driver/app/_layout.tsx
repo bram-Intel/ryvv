@@ -1,8 +1,32 @@
+import * as Sentry from "@sentry/react-native";
+import Constants from "expo-constants";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
 import { DRIVER_SESSION_STORAGE_KEY } from "../src/tasks/background-location";
+
+const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
+const isNativeBuild =
+  Platform.OS !== "web" && Constants.executionEnvironment !== "storeClient";
+
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    environment: __DEV__ ? "development" : "production",
+    tracesSampleRate: __DEV__ ? 1.0 : 0.1,
+    enableLogs: true,
+    sendDefaultPii: false,
+    ...(isNativeBuild
+      ? {
+          replaysSessionSampleRate: 0.1,
+          replaysOnErrorSampleRate: 1.0,
+          integrations: [Sentry.mobileReplayIntegration()]
+        }
+      : {})
+  });
+}
 
 function DriverNavigator() {
   const { isDark, theme } = useRyvvTheme();
@@ -19,7 +43,7 @@ function DriverNavigator() {
   );
 }
 
-export default function DriverRootLayout() {
+function DriverRootLayout() {
   return (
     <SafeAreaProvider>
       {/* Midnight Runway dark mode default for low-glare night driving */}
@@ -31,3 +55,5 @@ export default function DriverRootLayout() {
     </SafeAreaProvider>
   );
 }
+
+export default Sentry.wrap(DriverRootLayout);

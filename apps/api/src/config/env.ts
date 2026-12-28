@@ -42,6 +42,9 @@ const envSchema = z.object({
   R2_BUCKET_NAME: z.string().default("ryvv-kyc-media"),
   PAYSTACK_SECRET_KEY: z.string().optional(),
   PAYSTACK_WEBHOOK_SECRET: z.string().default("ryvv-dev-paystack-webhook-secret"),
+  SENTRY_DSN: z.string().optional(),
+  SENTRY_ENVIRONMENT: z.string().optional(),
+  SENTRY_RELEASE: z.string().optional(),
   CORS_ORIGIN: z.string().default("*")
 });
 

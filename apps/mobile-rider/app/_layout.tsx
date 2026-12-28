@@ -1,7 +1,31 @@
+import * as Sentry from "@sentry/react-native";
+import Constants from "expo-constants";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
+import { Platform } from "react-native";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
+
+const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN?.trim();
+const isNativeBuild =
+  Platform.OS !== "web" && Constants.executionEnvironment !== "storeClient";
+
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    environment: __DEV__ ? "development" : "production",
+    tracesSampleRate: __DEV__ ? 1.0 : 0.1,
+    enableLogs: true,
+    sendDefaultPii: false,
+    ...(isNativeBuild
+      ? {
+          replaysSessionSampleRate: 0.1,
+          replaysOnErrorSampleRate: 1.0,
+          integrations: [Sentry.mobileReplayIntegration()]
+        }
+      : {})
+  });
+}
 
 function RiderNavigator() {
   const { isDark, theme } = useRyvvTheme();
@@ -19,7 +43,7 @@ function RiderNavigator() {
   );
 }
 
-export default function RootLayout() {
+function RootLayout() {
   return (
     <SafeAreaProvider>
       <RyvvThemeProvider defaultMode="system" storageKey="ryvv_rider_theme">
@@ -30,3 +54,5 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
+
+export default Sentry.wrap(RootLayout);

@@ -1,3 +1,4 @@
+import * as Sentry from "@sentry/node";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import helmet from "@fastify/helmet";
@@ -42,6 +43,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     requestIdHeader: "x-request-id",
     trustProxy: true
   });
+
+  if (env.SENTRY_DSN && env.NODE_ENV !== "test") {
+    Sentry.setupFastifyErrorHandler(app);
+  }
 
   void app.register(helmet, { contentSecurityPolicy: false });
   void app.register(cors, {

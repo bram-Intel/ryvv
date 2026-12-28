@@ -20,6 +20,7 @@
     "@ryvv/mobile-core": "workspace:*",
     "@ryvv/shared": "workspace:*",
     "@ryvv/ui-tokens": "workspace:*",
+    "@sentry/react-native": "^8.41.0",
     "expo": "~58.1.4",
     "expo-constants": "~58.0.16",
     "expo-haptics": "~58.0.8",

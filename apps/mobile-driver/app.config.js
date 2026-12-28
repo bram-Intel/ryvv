@@ -1,5 +1,6 @@
 const fs = require("node:fs");
 const path = require("node:path");
+const { withSentry } = require("@sentry/react-native/expo");
 const baseConfig = require("./app.json").expo;
 
 const androidServicesFile =
@@ -17,7 +18,7 @@ const iosServicesFile =
 const androidMapsKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_ANDROID_KEY;
 const iosMapsKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_IOS_KEY;
 
-module.exports = {
+const config = {
   ...baseConfig,
   android: {
     ...baseConfig.android,
@@ -44,3 +45,9 @@ module.exports = {
       : {})
   }
 };
+
+module.exports = withSentry(config, {
+  url: "https://sentry.io/",
+  organization: "ryvv-jv",
+  project: "ryvv-driver"
+});
