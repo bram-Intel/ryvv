@@ -114,6 +114,7 @@ export default function RiderMapBookingScreen() {
   const [estimateRetryTick, setEstimateRetryTick] = useState(0);
 
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
+  const [noDriversNearby, setNoDriversNearby] = useState(false);
   const [assignedDriver, setAssignedDriver] = useState<AssignedDriverSummary | null>(null);
   const [activeRoutePoints, setActiveRoutePoints] = useState<Array<{ lat: number; lng: number }>>([]);
   const [driverEtaSeconds, setDriverEtaSeconds] = useState<number | null>(null);
@@ -236,6 +237,8 @@ export default function RiderMapBookingScreen() {
     if (!raw) return;
 
     const onOfferReceived = (payload: TripOfferPayload) => {
+      setNoDriversNearby(false);
+      setNotice(null);
       setIncomingOffers((prev) => [payload, ...prev.filter((i) => i.offerId !== payload.offerId)]);
     };
     const onOfferExpired = ({ offerId }: { tripId: string; offerId: string }) => {
@@ -454,11 +457,16 @@ export default function RiderMapBookingScreen() {
       setActiveTrip(res.trip);
       socket.joinTripRoom(res.trip.id);
       if (res.dispatchedDriverIds.length === 0) {
+        setNoDriversNearby(true);
         const tierLabel = derived.selectedTier.name.replace(/^RYVV\s+/i, "");
+        const alternative =
+          derived.selectedTier.code === "ECONOMY" ? "another ride tier" : "Go";
         setNotice({
           kind: "info",
-          text: `No ${tierLabel} drivers are online nearby right now. We'll keep searching for up to 3 mins, or cancel to try Go.`
+          text: `No ${tierLabel} drivers are online nearby right now. We'll keep searching for up to 3 mins, or cancel to try ${alternative}.`
         });
+      } else {
+        setNoDriversNearby(false);
       }
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
@@ -514,6 +522,7 @@ export default function RiderMapBookingScreen() {
       await api.cancelTrip(activeTrip.id, reason);
       socket.leaveTripRoom(activeTrip.id);
       setActiveTrip(null);
+      setNoDriversNearby(false);
       setAssignedDriver(null);
       setIncomingOffers([]);
       setCancelModalOpen(false);
@@ -928,11 +937,23 @@ export default function RiderMapBookingScreen() {
                 <View style={styles.offersList}>
                   {incomingOffers.length === 0 ? (
                     <Text style={[styles.waitingText, { color: theme.text.secondary }]}>
-                      Nearby Lagos drivers are viewing your{" "}
-                      <Text style={{ fontWeight: "800", color: theme.text.primary }}>
-                        {formatNgnFromKobo(activeTrip.proposedFareKobo)}
-                      </Text>{" "}
-                      offer right now.
+                      {noDriversNearby ? (
+                        <>
+                          Scanning Lagos for the next available driver at your{" "}
+                          <Text style={{ fontWeight: "800", color: theme.text.primary }}>
+                            {formatNgnFromKobo(activeTrip.proposedFareKobo)}
+                          </Text>{" "}
+                          offer.
+                        </>
+                      ) : (
+                        <>
+                          Nearby Lagos drivers are viewing your{" "}
+                          <Text style={{ fontWeight: "800", color: theme.text.primary }}>
+                            {formatNgnFromKobo(activeTrip.proposedFareKobo)}
+                          </Text>{" "}
+                          offer right now.
+                        </>
+                      )}
                     </Text>
                   ) : (
                     incomingOffers.map((offer) => {
