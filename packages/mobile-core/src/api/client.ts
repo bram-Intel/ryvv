@@ -454,6 +454,20 @@ export class RyvvMobileApiClient {
     });
   }
 
+  registerPushToken(params: { token: string; platform: "android" | "ios" | "web" }) {
+    return this.request<{ registered: boolean; provider: "fcm" | "expo" }>("/v1/auth/push-token", {
+      method: "POST",
+      body: params
+    });
+  }
+
+  unregisterPushToken(token: string) {
+    return this.request<{ removed: boolean }>("/v1/auth/push-token", {
+      method: "DELETE",
+      body: { token }
+    });
+  }
+
   // ---- Zones & Landmarks (PostGIS + pg_trgm Cache) ----
   listZones() {
     return this.request<{ zones: ServiceZoneSummary[] }>("/v1/zones", { auth: false });
