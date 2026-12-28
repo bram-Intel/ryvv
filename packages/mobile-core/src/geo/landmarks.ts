@@ -61,6 +61,30 @@ export const RYVV_LAUNCH_LANDMARKS: readonly PresetLandmark[] = [
     lng: 3.4241
   },
   {
+    id: "lagos-isolo-okota",
+    citySlug: "lagos",
+    name: "Isolo / Okota",
+    address: "Okota Road, Isolo, Lagos",
+    lat: 6.5162,
+    lng: 3.3118
+  },
+  {
+    id: "lagos-festac-amuwo",
+    citySlug: "lagos",
+    name: "Festac Town / Amuwo Odofin",
+    address: "23 Road, Festac Town, Lagos",
+    lat: 6.4664,
+    lng: 3.2835
+  },
+  {
+    id: "lagos-surulere",
+    citySlug: "lagos",
+    name: "Surulere (Adeniran Ogunsanya)",
+    address: "Adeniran Ogunsanya Street, Surulere, Lagos",
+    lat: 6.4972,
+    lng: 3.3568
+  },
+  {
     id: "abuja-wuse-2",
     citySlug: "abuja",
     name: "Wuse II (Adetokunbo Ademola)",

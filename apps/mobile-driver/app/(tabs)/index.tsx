@@ -89,6 +89,10 @@ export default function DriverDispatchScreen() {
   const [incomingRequests, setIncomingRequests] = useState<IncomingTripRequest[]>([]);
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
   const [activeRoutePoints, setActiveRoutePoints] = useState<Array<{ lat: number; lng: number }>>([]);
+  const [driverCoords, setDriverCoords] = useState<{ lat: number; lng: number }>({
+    lat: 6.4478,
+    lng: 3.4723
+  });
   const [chatOpen, setChatOpen] = useState(false);
   const [pickupPinInput, setPickupPinInput] = useState("");
   const [sheetHeight, setSheetHeight] = useState(290);
@@ -145,6 +149,29 @@ export default function DriverDispatchScreen() {
     const timer = setTimeout(() => setBanner(null), 3500);
     return () => clearTimeout(timer);
   }, [banner]);
+
+  // Center Driver map on the driver's real live GPS coordinates
+  useEffect(() => {
+    if (Platform.OS === "web") return;
+    let active = true;
+    void (async () => {
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status !== "granted") return;
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced
+        });
+        if (active) {
+          setDriverCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        }
+      } catch {
+        // fallback stays anchored to Lagos
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOnline]);
 
   // Adaptive battery-aware GPS cadence: High 4s during active trips, Balanced 10s when waiting
   useEffect(() => {
@@ -236,6 +263,7 @@ export default function DriverDispatchScreen() {
         }).catch(() => null);
         if (loc) {
           coords = { lat: loc.coords.latitude, lng: loc.coords.longitude };
+          setDriverCoords(coords);
         }
       }
 
@@ -441,10 +469,10 @@ export default function DriverDispatchScreen() {
                   lng: activeTrip.pickupLng
                 }
               : {
-                  name: profile?.zone?.name ?? "Lagos Corridor",
+                  name: "Your Location",
                   address: profile?.zone?.name ?? "Lagos Metropolitan",
-                  lat: 6.4478,
-                  lng: 3.4723
+                  lat: driverCoords.lat,
+                  lng: driverCoords.lng
                 }
           }
           dropoff={
