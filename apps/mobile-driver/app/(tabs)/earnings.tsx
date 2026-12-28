@@ -51,7 +51,7 @@ export default function DriverEarningsScreen() {
       try {
         const [finRes, tripRes] = await Promise.all([
           api.getFinanceSummary(),
-          api.getTripHistory(30).catch(() => ({ trips: [] }))
+          api.getTripHistory(30, "DRIVER").catch(() => ({ trips: [] }))
         ]);
         setFinance(finRes);
         setTrips(tripRes.trips);

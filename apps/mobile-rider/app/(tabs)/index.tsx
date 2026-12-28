@@ -5,7 +5,8 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  View
+  View,
+  type ImageSourcePropType
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -27,11 +28,31 @@ import {
   RyvvPressableScale,
   RyvvPullToRefreshScrollView,
   RyvvPulseBeacon,
+  RyvvSkeleton,
   useRyvvAuth,
   useRyvvTheme,
   type TripRecord
 } from "@ryvv/mobile-core";
 import { RIDER_FLEET_ICONS, RIDER_ILLUSTRATIONS } from "../../src/assets";
+
+function ServiceTileImage({ source }: { source?: ImageSourcePropType }) {
+  const [loaded, setLoaded] = useState(false);
+  return (
+    <View style={styles.serviceImgWrap}>
+      {!loaded ? (
+        <View style={styles.serviceImgSkeleton}>
+          <RyvvSkeleton width={56} height={38} borderRadius={12} />
+        </View>
+      ) : null}
+      <Image
+        source={source}
+        style={[styles.serviceImg, !loaded && { opacity: 0 }]}
+        resizeMode="contain"
+        onLoadEnd={() => setLoaded(true)}
+      />
+    </View>
+  );
+}
 
 function getTimeGreeting(fullName?: string | null): string {
   const hour = new Date().getHours();
@@ -175,11 +196,7 @@ export default function RiderHomeHubScreen() {
             <View style={[styles.promoCornerDot, { backgroundColor: theme.brand.primary }]}>
               <Tag size={10} color="#FFFFFF" />
             </View>
-            <Image
-              source={RIDER_FLEET_ICONS.GO}
-              style={styles.serviceImg}
-              resizeMode="contain"
-            />
+            <ServiceTileImage source={RIDER_FLEET_ICONS.GO} />
             <Text style={[styles.serviceTitle, { color: theme.text.primary }]}>Rides</Text>
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Let&apos;s get moving
@@ -194,11 +211,7 @@ export default function RiderHomeHubScreen() {
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
             ]}
           >
-            <Image
-              source={RIDER_FLEET_ICONS.EXECUTIVE}
-              style={styles.serviceImg}
-              resizeMode="contain"
-            />
+            <ServiceTileImage source={RIDER_FLEET_ICONS.EXECUTIVE} />
             <Text style={[styles.serviceTitle, { color: theme.text.primary }]}>Executive</Text>
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Airport &amp; VIP
@@ -213,11 +226,7 @@ export default function RiderHomeHubScreen() {
               { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, opacity: 0.78 }
             ]}
           >
-            <Image
-              source={RIDER_FLEET_ICONS.DELIVERY}
-              style={styles.serviceImg}
-              resizeMode="contain"
-            />
+            <ServiceTileImage source={RIDER_FLEET_ICONS.DELIVERY} />
             <Text style={[styles.serviceTitle, { color: theme.text.primary }]}>Delivery</Text>
             <Text style={[styles.serviceSub, { color: theme.text.muted }]} numberOfLines={1}>
               Coming soon
@@ -455,7 +464,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center"
   },
-  serviceImg: { width: 64, height: 48, marginBottom: 6 },
+  serviceImgWrap: {
+    width: 64,
+    height: 48,
+    marginBottom: 6,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  serviceImgSkeleton: {
+    position: "absolute",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  serviceImg: { width: 64, height: 48 },
   serviceTitle: { fontSize: 14, fontWeight: "800" },
   serviceSub: { fontSize: 11, fontWeight: "500", marginTop: 2, textAlign: "center" },
   whereToBar: {

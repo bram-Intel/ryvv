@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import Constants from "expo-constants";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -388,10 +389,20 @@ export function UnifiedAccountView({ modalClose = false }: { modalClose?: boolea
             <View style={[styles.fullDivider, { backgroundColor: theme.border.subtle }]} />
 
             <Pressable
-              onPress={() => void Linking.openURL("https://ryvv.net").catch(() => undefined)}
+              onPress={() => void Linking.openURL("https://ryvv.net/terms").catch(() => undefined)}
               style={styles.capsuleRow}
             >
               <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Terms of Service</Text>
+              <ExternalLink size={16} color={theme.text.muted} />
+            </Pressable>
+
+            <View style={[styles.fullDivider, { backgroundColor: theme.border.subtle }]} />
+
+            <Pressable
+              onPress={() => void Linking.openURL("https://ryvv.net/privacy").catch(() => undefined)}
+              style={styles.capsuleRow}
+            >
+              <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Privacy Policy</Text>
               <ExternalLink size={16} color={theme.text.muted} />
             </Pressable>
           </View>
@@ -412,7 +423,9 @@ export function UnifiedAccountView({ modalClose = false }: { modalClose?: boolea
                 <Info size={18} color={theme.text.secondary} />
                 <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Version</Text>
               </View>
-              <Text style={[styles.rowValue, { color: theme.text.muted }]}>1.0.0 · Lagos MVP</Text>
+              <Text style={[styles.rowValue, { color: theme.text.muted }]}>
+                {Constants.expoConfig?.version ?? "1.0.0"}
+              </Text>
             </View>
 
             <View style={[styles.insetDivider, { backgroundColor: theme.border.subtle }]} />

@@ -57,7 +57,7 @@ export default function RiderActivityScreen() {
     async (isManualRefresh = false) => {
       if (isManualRefresh) setRefreshing(true);
       try {
-        const res = await api.getTripHistory(30);
+        const res = await api.getTripHistory(30, "RIDER");
         setTrips(res.trips);
       } catch {
         // keep previous list

@@ -675,7 +675,7 @@ export function OpsDashboard({
                   {ops?.kpis.onlineDriversCount ?? 0}
                 </p>
                 <p className="mt-1 text-xs font-medium text-ink-muted">
-                  {drivers.length} drivers in registry
+                  Active across Lagos Metropolitan
                 </p>
               </div>
 
@@ -738,7 +738,7 @@ export function OpsDashboard({
               </div>
             </div>
 
-            {/* Double-Entry Financial Ledger Integrity Capsule */}
+            {/* Accounting & Payout Health Capsule */}
             <section className="rounded-[24px] border border-line-subtle bg-surface p-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
@@ -747,11 +747,11 @@ export function OpsDashboard({
                   </span>
                   <div>
                     <h2 className="font-display text-lg font-extrabold text-ink-primary">
-                      Zero-Sum Double-Entry Ledger Proof
+                      Accounting &amp; Payout Health
                     </h2>
                     <p className="text-xs text-ink-muted">
-                      Every kobo credited equals a kobo debited across all{" "}
-                      {finance?.totalAccounts ?? 0} platform accounts.
+                      Every fare, commission, and driver payout reconciles to the exact kobo across{" "}
+                      {finance?.totalAccounts ?? 0} ledger accounts.
                     </p>
                   </div>
                 </div>
@@ -764,23 +764,23 @@ export function OpsDashboard({
                 >
                   <ShieldCheck className="h-4 w-4" />
                   {finance?.invariantBalanced
-                    ? `Σ = ₦0.00 BALANCED`
-                    : `DRIFT DETECTED (${finance?.globalNetSumKobo ?? 0} kobo)`}
+                    ? "All Accounts Balanced"
+                    : `Reconciliation Alert (${finance?.globalNetSumKobo ?? 0} kobo)`}
                 </span>
               </div>
 
               <div className="mt-5 grid gap-3 sm:grid-cols-3">
                 <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                    Paystack Clearing
+                    Paystack Processed Volume
                   </p>
                   <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-ink-primary">
-                    {formatNgnFromKobo(finance?.paystackClearingKobo ?? 0)}
+                    {formatNgnFromKobo(Math.abs(finance?.paystackClearingKobo ?? 0))}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                    Escrow Held
+                    Pending Trip Holds
                   </p>
                   <p className="mt-1 font-mono text-lg font-extrabold tabular-nums text-ink-primary">
                     {formatNgnFromKobo(finance?.tripEscrowHeldKobo ?? 0)}
@@ -788,11 +788,11 @@ export function OpsDashboard({
                 </div>
                 <div className="rounded-2xl border border-line-subtle bg-canvas p-4">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                    Infrastructure Core
+                    System Status
                   </p>
                   <p className="mt-1 text-sm font-bold text-ink-primary">
-                    PostGIS: {health?.checks?.postgres ?? "—"} · Redis:{" "}
-                    {health?.checks?.redis ?? "—"}
+                    Database: {health?.checks?.postgres === "ok" ? "Online" : "Offline"} · Live
+                    Dispatch: {health?.checks?.redis === "ok" ? "Online" : "Offline"}
                   </p>
                 </div>
               </div>

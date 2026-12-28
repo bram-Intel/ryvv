@@ -502,8 +502,10 @@ export class RyvvMobileApiClient {
     return this.request<ActiveTripResponse>("/v1/trips/active");
   }
 
-  getTripHistory(limit = 25) {
-    return this.request<{ trips: TripRecord[] }>(`/v1/trips/history?limit=${limit}`);
+  getTripHistory(limit = 25, perspective?: "RIDER" | "DRIVER") {
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (perspective) qs.set("perspective", perspective);
+    return this.request<{ trips: TripRecord[] }>(`/v1/trips/history?${qs.toString()}`);
   }
 
   createTrip(input: Omit<CreateTripRequestInput, "idempotencyKey"> & { idempotencyKey?: string }) {

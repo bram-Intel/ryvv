@@ -140,10 +140,11 @@ export function RyvvAuthProvider({
   const signOut = useCallback(async () => {
     const refresh = sessionRef.current?.refreshToken;
     socket.disconnect();
-    if (refresh) {
-      await api.logout(refresh).catch(() => undefined);
-    }
+    // Clear local session immediately so Sign Out never hangs on slow/offline networks
     await persistSession(null);
+    if (refresh) {
+      void api.logout(refresh).catch(() => undefined);
+    }
   }, [api, persistSession, socket]);
 
   const deleteAccount = useCallback(async () => {

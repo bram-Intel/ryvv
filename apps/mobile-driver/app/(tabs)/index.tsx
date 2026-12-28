@@ -16,7 +16,6 @@ import { useFocusEffect, useRouter } from "expo-router";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
 import {
-  AlertTriangle,
   CheckCircle2,
   ExternalLink,
   KeyRound,
@@ -898,60 +897,109 @@ export default function DriverDispatchScreen() {
               ))}
             </RyvvFadeSlide>
           ) : (
-            /* IDLE ONLINE / OFFLINE DISPATCH CONSOLE */
-            <RyvvFadeSlide key={isOnline ? "online" : "offline"} distance={12} style={{ gap: 12 }}>
-              <View style={styles.idleTop}>
-                <View style={{ flex: 1, gap: 4 }}>
+            /* IDLE ONLINE / OFFLINE OR GUIDED VERIFICATION CONSOLE */
+            <RyvvFadeSlide
+              key={needsOnboarding ? "onboard" : isOnline ? "online" : "offline"}
+              distance={12}
+              style={{ gap: 12 }}
+            >
+              {needsOnboarding || !profile ? (
+                <>
                   <View style={styles.badgeRow}>
-                    <RyvvBadge label={profile?.driver.status ?? "PENDING_KYC"} tone={statusTone} />
-                    {profile?.vehicles[0] ? (
+                    <RyvvBadge label="Step 1 of 2 · Vehicle Setup" tone="brand" />
+                  </View>
+                  <Text style={[styles.idleHeading, { color: theme.text.primary }]}>
+                    Complete your driver setup
+                  </Text>
+                  <Text style={[styles.idleSub, { color: theme.text.muted }]}>
+                    Register your vehicle and upload your Lagos verification documents before going
+                    online to accept trips.
+                  </Text>
+                  <RyvvButton
+                    label="Start Driver Verification"
+                    onPress={() => router.push("/(tabs)/kyc")}
+                  />
+                </>
+              ) : profile.driver.status !== "APPROVED" ? (
+                <>
+                  <View style={styles.badgeRow}>
+                    <RyvvBadge
+                      label={
+                        profile.driver.status === "UNDER_REVIEW"
+                          ? "Verification Under Review"
+                          : profile.driver.status === "SUSPENDED"
+                            ? "Account Suspended"
+                            : "Step 2 of 2 · Documents Needed"
+                      }
+                      tone={statusTone}
+                    />
+                    {profile.vehicles[0] ? (
                       <Text style={[styles.plateMini, { color: theme.text.muted }]}>
                         {profile.vehicles[0].plateNumber}
                       </Text>
                     ) : null}
                   </View>
                   <Text style={[styles.idleHeading, { color: theme.text.primary }]}>
-                    {isOnline ? "Scanning Lagos for rides" : "Ready to drive in Lagos?"}
+                    {profile.driver.status === "UNDER_REVIEW"
+                      ? "We’re reviewing your documents"
+                      : "Finish your Lagos verification"}
                   </Text>
                   <Text style={[styles.idleSub, { color: theme.text.muted }]}>
-                    {isOnline
-                      ? "Keep RYVV running — incoming offers alert you with haptics instantly."
-                      : "Go online to receive live bidding & fixed fare requests nearby."}
+                    {profile.driver.status === "UNDER_REVIEW"
+                      ? "Our Lagos operations team is inspecting your uploads. You’ll be notified as soon as your account is cleared to drive."
+                      : `Upload your required Lagos compliance documents (${
+                          profile.kycChecklist.filter((d) => d.status !== "MISSING").length
+                        }/${profile.kycChecklist.length} uploaded) to unlock live rides.`}
                   </Text>
-                </View>
-              </View>
-
-              {isOnline ? (
-                <RyvvScanBar
-                  color={theme.brand.velocitySky}
-                  trackColor={theme.bg.subtleTint}
-                  height={3.5}
-                />
-              ) : null}
-
-              {profile && profile.driver.status !== "APPROVED" ? (
-                <View style={styles.warnBox}>
-                  <AlertTriangle size={16} color={theme.semantic.warningText} />
-                  <Text style={[styles.warnText, { color: theme.text.secondary }]}>
-                    Account status is {profile.driver.status}. Complete KYC approval to go online.
-                  </Text>
-                </View>
-              ) : null}
-
-              {profile && profile.driver.status !== "APPROVED" ? (
-                <RyvvButton
-                  label="Review KYC & Vehicle"
-                  variant="secondary"
-                  onPress={() => router.push("/(tabs)/kyc")}
-                />
+                  <RyvvButton
+                    label={
+                      profile.driver.status === "UNDER_REVIEW"
+                        ? "View Verification Status"
+                        : "Complete KYC Verification"
+                    }
+                    variant={profile.driver.status === "UNDER_REVIEW" ? "secondary" : "primary"}
+                    onPress={() => router.push("/(tabs)/kyc")}
+                  />
+                </>
               ) : (
-                <RyvvButton
-                  label={isOnline ? "Go Offline" : "Go Online Now"}
-                  variant={isOnline ? "danger" : "primary"}
-                  loading={busy}
-                  onPress={() => void handleToggleAvailability()}
-                  leftIcon={<Power size={17} color={theme.text.onBrand} />}
-                />
+                <>
+                  <View style={styles.idleTop}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={styles.badgeRow}>
+                        <RyvvBadge label="Verified Driver" tone="success" />
+                        {profile.vehicles[0] ? (
+                          <Text style={[styles.plateMini, { color: theme.text.muted }]}>
+                            {profile.vehicles[0].plateNumber}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text style={[styles.idleHeading, { color: theme.text.primary }]}>
+                        {isOnline ? "Scanning Lagos for rides" : "Ready to drive in Lagos?"}
+                      </Text>
+                      <Text style={[styles.idleSub, { color: theme.text.muted }]}>
+                        {isOnline
+                          ? "Keep RYVV running — incoming offers alert you with haptics instantly."
+                          : "Go online to receive live bidding & fixed fare requests nearby."}
+                      </Text>
+                    </View>
+                  </View>
+
+                  {isOnline ? (
+                    <RyvvScanBar
+                      color={theme.brand.velocitySky}
+                      trackColor={theme.bg.subtleTint}
+                      height={3.5}
+                    />
+                  ) : null}
+
+                  <RyvvButton
+                    label={isOnline ? "Go Offline" : "Go Online Now"}
+                    variant={isOnline ? "danger" : "primary"}
+                    loading={busy}
+                    onPress={() => void handleToggleAvailability()}
+                    leftIcon={<Power size={17} color={theme.text.onBrand} />}
+                  />
+                </>
               )}
             </RyvvFadeSlide>
           )}

@@ -239,9 +239,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           error: { code: "ACCOUNT_DISABLED", message: "This account is currently disabled." }
         });
       }
+      const nextRole =
+        userRecord.role === "RIDER" && intendedRole === "DRIVER"
+          ? "DRIVER"
+          : userRecord.role;
       const [updated] = await db
         .update(users)
         .set({
+          role: nextRole,
           phoneVerifiedAt: isEmail ? userRecord.phoneVerifiedAt : userRecord.phoneVerifiedAt ?? now,
           emailVerifiedAt: isEmail ? userRecord.emailVerifiedAt ?? now : userRecord.emailVerifiedAt,
           fullName: fullName ?? userRecord.fullName,
@@ -365,9 +370,14 @@ export function registerAuthRoutes(app: FastifyInstance, deps: AuthRoutesDeps): 
           error: { code: "ACCOUNT_DISABLED", message: "This account is currently disabled." }
         });
       }
+      const nextRole =
+        userRecord.role === "RIDER" && parsed.data.intendedRole === "DRIVER"
+          ? "DRIVER"
+          : userRecord.role;
       const [updated] = await db
         .update(users)
         .set({
+          role: nextRole,
           emailVerifiedAt: userRecord.emailVerifiedAt ?? now,
           fullName: userRecord.fullName ?? identity.fullName,
           avatarUrl: userRecord.avatarUrl ?? identity.avatarUrl,

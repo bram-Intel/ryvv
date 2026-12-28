@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import Constants from "expo-constants";
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
@@ -71,9 +72,13 @@ export default function DriverProfileScreen() {
 
   const handleSignOut = async () => {
     setBusy(true);
-    await stopDriverBackgroundTracking();
-    await signOut();
-    router.replace("/auth");
+    try {
+      await stopDriverBackgroundTracking().catch(() => undefined);
+      await signOut();
+      router.replace("/auth");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDeleteAccount = () => {
@@ -383,7 +388,7 @@ export default function DriverProfileScreen() {
                 <Text style={[styles.rowTitle, { color: theme.text.primary }]}>Version</Text>
               </View>
               <Text style={[styles.rowValue, { color: theme.text.muted }]}>
-                1.0.0 · {RYVV_BRAND.name} Driver
+                {Constants.expoConfig?.version ?? "1.0.0"}
               </Text>
             </View>
 

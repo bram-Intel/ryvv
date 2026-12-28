@@ -93,12 +93,14 @@ export function registerTripRoutes(
     async (request, reply) => {
       const query = z
         .object({
-          limit: z.coerce.number().int().min(1).max(50).default(25)
+          limit: z.coerce.number().int().min(1).max(50).default(25),
+          perspective: z.enum(["RIDER", "DRIVER"]).optional()
         })
         .parse(request.query ?? {});
+      const effectiveRole = query.perspective ?? request.authUser!.role;
       const result = await tripService.getTripHistoryForUser(
         request.authUser!.sub,
-        request.authUser!.role,
+        effectiveRole,
         query.limit
       );
       return reply.code(200).send(result);

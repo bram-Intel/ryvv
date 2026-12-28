@@ -888,18 +888,11 @@ export default function RiderMapBookingScreen() {
                               {
                                 backgroundColor: active ? theme.bg.subtleTint : theme.bg.surface,
                                 borderColor: active ? theme.brand.velocitySky : theme.border.subtle,
-                                transform: [{ translateY: active ? -3 : 0 }]
+                                borderWidth: active ? 2 : 1.25,
+                                transform: [{ translateY: active ? -2 : 0 }]
                               }
                             ]}
                           >
-                            <View
-                              style={[
-                                styles.tierTopBar,
-                                {
-                                  backgroundColor: active ? theme.brand.velocitySky : "transparent"
-                                }
-                              ]}
-                            />
                             <RyvvValuePop triggerKey={active ? "on" : "off"}>
                               <Image
                                 source={getFleetIconForCode(tier.code)}
@@ -1297,25 +1290,20 @@ const styles = StyleSheet.create({
   noticeText: { flex: 1, fontSize: 12, fontWeight: "600", lineHeight: 17 },
   tierGrid: {
     flexDirection: "row",
-    gap: 8
+    gap: 8,
+    paddingTop: 6,
+    paddingHorizontal: 1
   },
   tierCard: {
     flex: 1,
     minWidth: 0,
     borderRadius: 18,
-    borderWidth: 1.5,
+    borderWidth: 1.25,
+    paddingTop: 10,
     paddingBottom: 10,
     paddingHorizontal: 6,
     alignItems: "center",
-    overflow: "hidden",
-    gap: 2
-  },
-  tierTopBar: {
-    width: "60%",
-    height: 3,
-    borderBottomLeftRadius: 3,
-    borderBottomRightRadius: 3,
-    marginBottom: 6
+    gap: 3
   },
   tierThumb: { width: 60, height: 38 },
   tierLabel: { fontSize: 12.5, fontWeight: "800" },
