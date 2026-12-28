@@ -617,10 +617,14 @@ export class RyvvMobileApiClient {
     return this.request<DriverMeResponse>("/v1/drivers/me");
   }
 
-  presignDocumentUpload(docType: string, contentType = "image/jpeg") {
+  presignDocumentUpload(
+    docType: string,
+    contentType = "image/jpeg",
+    fileSizeBytes = 256_000
+  ) {
     return this.request<{ uploadUrl: string; storageKey: string; expiresInSeconds: number }>(
       "/v1/drivers/documents/presign",
-      { method: "POST", body: { docType, contentType } }
+      { method: "POST", body: { docType, contentType, fileSizeBytes } }
     );
   }
 

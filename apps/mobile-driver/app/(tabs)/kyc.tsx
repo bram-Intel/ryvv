@@ -125,18 +125,22 @@ export default function DriverKycScreen() {
       const asset = picked.assets[0];
       if (!asset) return;
       const contentType = asset.mimeType ?? "image/jpeg";
+      const blob = await fetch(asset.uri).then((r) => r.blob());
+      const fileSizeBytes = asset.fileSize ?? (blob.size > 0 ? blob.size : 256_000);
 
       // 1. Obtain native SigV4 Cloudflare R2 presigned upload URL
-      const presigned = await api.presignDocumentUpload(docType, contentType);
+      const presigned = await api.presignDocumentUpload(docType, contentType, fileSizeBytes);
 
       // 2. Upload image directly to private Cloudflare R2 bucket
       if (!presigned.uploadUrl.includes("localhost-r2-placeholder")) {
-        const blob = await fetch(asset.uri).then((r) => r.blob());
-        await fetch(presigned.uploadUrl, {
+        const putRes = await fetch(presigned.uploadUrl, {
           method: "PUT",
           headers: { "Content-Type": contentType },
           body: blob
         });
+        if (!putRes.ok) {
+          throw new Error(`Upload to secure storage failed (HTTP ${putRes.status}).`);
+        }
       }
 
       // 3. Register document metadata & trigger auto-advance to UNDER_REVIEW
