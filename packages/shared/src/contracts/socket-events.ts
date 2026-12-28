@@ -74,6 +74,12 @@ export interface ServerToClientEvents {
   "trip:state:updated": (payload: TripStateUpdatePayload) => void;
   "trip:offer:received": (payload: TripOfferPayload) => void;
   "trip:offer:expired": (payload: { tripId: string; offerId: string }) => void;
+  "trip:offer:rejected": (payload: {
+    tripId: string;
+    offerId: string;
+    offeredFareKobo: number;
+    reason?: string;
+  }) => void;
   "trip:driver:location": (payload: DriverLocationBroadcastPayload) => void;
   "trip:chat:message": (payload: TripChatMessagePayload) => void;
   "driver:trip:request": (payload: {

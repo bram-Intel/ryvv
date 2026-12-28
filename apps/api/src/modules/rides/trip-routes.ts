@@ -202,6 +202,55 @@ export function registerTripRoutes(
     }
   );
 
+  /** POST /v1/trips/:tripId/offers/:offerId/reject — Rider declines a driver's offer */
+  app.post(
+    "/v1/trips/:tripId/offers/:offerId/reject",
+    { preHandler: [guards.requireRoles("RIDER", "ADMIN")] },
+    async (request, reply) => {
+      const params = z
+        .object({ tripId: z.string().uuid(), offerId: z.string().uuid() })
+        .safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid offer rejection request." }
+        });
+      }
+      try {
+        const result = await tripService.rejectTripOffer(
+          request.authUser!.sub,
+          params.data.tripId,
+          params.data.offerId
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** POST /v1/trips/:tripId/decline — Driver declines an incoming ride request */
+  app.post(
+    "/v1/trips/:tripId/decline",
+    { preHandler: [guards.requireRoles("DRIVER", "ADMIN")] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid tripId." }
+        });
+      }
+      try {
+        const result = await tripService.declineTripRequest(
+          request.authUser!.sub,
+          params.data.tripId
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
   /** POST /v1/trips/:tripId/accept — Driver atomically claims FIXED fare trip */
   app.post(
     "/v1/trips/:tripId/accept",

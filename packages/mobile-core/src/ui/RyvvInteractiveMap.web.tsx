@@ -17,7 +17,8 @@ export function RyvvInteractiveMap({
   onPressPickupCallout,
   onPressRecenter,
   topLeftSlot,
-  height = "full"
+  height = "full",
+  bottomOverlayInset = 0
 }: RyvvInteractiveMapProps) {
   const { theme, isDark } = useRyvvTheme();
   const bg = isDark ? "#0D1526" : "#E9F1FD";
@@ -108,6 +109,7 @@ export function RyvvInteractiveMap({
         style={[
           styles.recenterFab,
           {
+            bottom: Math.max(20, bottomOverlayInset + 16),
             backgroundColor: isDark ? "rgba(16, 27, 51, 0.95)" : "#FFFFFF",
             borderColor: theme.border.subtle
           }

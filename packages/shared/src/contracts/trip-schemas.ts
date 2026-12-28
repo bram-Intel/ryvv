@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PAYMENT_METHODS, PRICING_MODES, SERVICE_TYPES } from "../constants/enums.js";
 import { TRIP_STATUSES } from "../fsm/trip-fsm.js";
+import { ABSOLUTE_MAX_FARE_KOBO } from "../pricing/fare-calculator.js";
 
 export const geoPointSchema = z.object({
   lat: z.number().min(-90).max(90),
@@ -20,7 +21,7 @@ export const createTripRequestSchema = z.object({
   dropoff: locationAnchorSchema,
   paymentMethod: z.enum(PAYMENT_METHODS).default("CASH"),
   /** Required when zone/category pricing mode resolves to BIDDING */
-  proposedFareKobo: z.number().int().positive().optional(),
+  proposedFareKobo: z.number().int().positive().max(ABSOLUTE_MAX_FARE_KOBO).optional(),
   notes: z.string().max(240).optional()
 });
 
@@ -29,7 +30,7 @@ export type CreateTripRequestInput = z.infer<typeof createTripRequestSchema>;
 export const submitDriverOfferSchema = z.object({
   idempotencyKey: z.string().uuid(),
   tripId: z.string().uuid(),
-  offeredFareKobo: z.number().int().positive(),
+  offeredFareKobo: z.number().int().positive().max(ABSOLUTE_MAX_FARE_KOBO),
   etaSeconds: z.number().int().min(30).max(7_200)
 });
 

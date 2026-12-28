@@ -76,6 +76,7 @@ export interface CategoryFareEstimate {
   pricingMode: ResolvedTripPricingMode;
   recommendedFareKobo: number;
   minBidFareKobo: number;
+  maxBidFareKobo?: number;
 }
 
 export interface TripEstimateResponse {
@@ -366,9 +367,18 @@ export class RyvvMobileApiClient {
       body?: unknown;
       auth?: boolean;
       retryOn401?: boolean;
+      signal?: AbortSignal;
+      timeoutMs?: number;
     } = {}
   ): Promise<T> {
-    const { method = "GET", body, auth = true, retryOn401 = true } = options;
+    const {
+      method = "GET",
+      body,
+      auth = true,
+      retryOn401 = true,
+      signal,
+      timeoutMs = 15_000
+    } = options;
     const headers: Record<string, string> = {};
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -378,16 +388,46 @@ export class RyvvMobileApiClient {
       headers.Authorization = `Bearer ${session.accessToken}`;
     }
 
-    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined
-    });
+    const timeoutController = new AbortController();
+    const timer = setTimeout(() => timeoutController.abort(), timeoutMs);
+    const onExternalAbort = () => timeoutController.abort();
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timer);
+        timeoutController.abort();
+      } else {
+        signal.addEventListener("abort", onExternalAbort, { once: true });
+      }
+    }
+
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: timeoutController.signal
+      });
+    } catch (err) {
+      if (signal?.aborted) {
+        throw new RyvvApiError(0, "ABORTED", "Request cancelled.");
+      }
+      throw new RyvvApiError(
+        0,
+        "NETWORK_ERROR",
+        err instanceof Error && err.name === "AbortError"
+          ? "Request timed out. Check your connection and try again."
+          : "Network unavailable. Check your connection and try again."
+      );
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onExternalAbort);
+    }
 
     if (res.status === 401 && auth && retryOn401 && session?.refreshToken) {
       const freshToken = await this.refreshAccessTokenSingleFlight();
       if (freshToken) {
-        return this.request<T>(path, { method, body, auth, retryOn401: false });
+        return this.request<T>(path, { method, body, auth, retryOn401: false, signal, timeoutMs });
       }
     }
 
@@ -530,11 +570,12 @@ export class RyvvMobileApiClient {
   }
 
   // ---- Trips (Dual Pricing: inDrive BIDDING & Fixed) ----
-  estimateFares(pickup: GeoPoint, dropoff: GeoPoint) {
+  estimateFares(pickup: GeoPoint, dropoff: GeoPoint, signal?: AbortSignal) {
     return this.request<TripEstimateResponse>("/v1/trips/estimate", {
       method: "POST",
       body: { pickup, dropoff },
-      auth: false
+      auth: false,
+      signal
     });
   }
 
@@ -580,6 +621,19 @@ export class RyvvMobileApiClient {
       method: "POST",
       body: { idempotencyKey: createIdempotencyKey() }
     });
+  }
+
+  rejectTripOffer(tripId: string, offerId: string) {
+    return this.request<{ offer: TripOfferRecord }>(`/v1/trips/${tripId}/offers/${offerId}/reject`, {
+      method: "POST"
+    });
+  }
+
+  declineTripRequest(tripId: string) {
+    return this.request<{ declined: boolean; tripId: string; redispatchedDriverIds: string[] }>(
+      `/v1/trips/${tripId}/decline`,
+      { method: "POST" }
+    );
   }
 
   acceptFixedTrip(tripId: string) {

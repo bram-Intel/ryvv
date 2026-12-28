@@ -45,6 +45,10 @@ export interface RealtimeGateway {
   ) => void;
   emitTripOfferReceived: (riderId: string, payload: TripOfferPayload) => void;
   emitTripOfferExpired: (riderId: string, tripId: string, offerId: string) => void;
+  emitTripOfferRejected: (
+    driverUserId: string,
+    payload: { tripId: string; offerId: string; offeredFareKobo: number; reason?: string }
+  ) => void;
   emitDriverLocation: (payload: DriverLocationBroadcastPayload) => void;
   emitTripChatMessage: (
     tripId: string,
@@ -317,6 +321,9 @@ export function createRealtimeGateway(params: {
     },
     emitTripOfferExpired(riderId, tripId, offerId) {
       io.to(`user:${riderId}`).to(`trip:${tripId}`).emit("trip:offer:expired", { tripId, offerId });
+    },
+    emitTripOfferRejected(driverUserId, payload) {
+      io.to(`user:${driverUserId}`).emit("trip:offer:rejected", payload);
     },
     emitDriverLocation(payload) {
       io.to(`trip:${payload.tripId}`).emit("trip:driver:location", payload);

@@ -131,7 +131,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       guards
     });
 
+    let expirySweepTimer: NodeJS.Timeout | null = null;
+    if (env.NODE_ENV !== "test") {
+      expirySweepTimer = setInterval(() => {
+        void tripService.sweepExpiredTripsAndOffers().catch(() => undefined);
+      }, 15_000);
+      expirySweepTimer.unref();
+    }
+
     app.addHook("onClose", async () => {
+      if (expirySweepTimer) clearInterval(expirySweepTimer);
       await Promise.allSettled([realtime?.close(), dbConn?.close(), redis?.close()]);
     });
   }

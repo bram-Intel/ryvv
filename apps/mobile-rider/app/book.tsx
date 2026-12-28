@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   Alert,
   AppState,
@@ -25,18 +25,24 @@ import {
   Minus,
   Phone,
   Plus,
+  RefreshCw,
   Search,
   X
 } from "lucide-react-native";
 import {
   formatNgnFromKobo,
   haversineDistanceMeters,
+  MIN_TRIP_DISTANCE_METERS,
   type TripOfferPayload,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
+  bookingSheetReducer,
+  createIdempotencyKey,
+  createInitialBookingState,
   getCityLandmarks,
+  RyvvApiError,
   RyvvButton,
   RyvvCancelReasonModal,
   RyvvCardWaveIcon,
@@ -57,19 +63,26 @@ import {
   RyvvTripChatModal,
   RyvvTripRatingModal,
   RyvvValuePop,
+  selectBookingDerived,
   useRyvvAuth,
   useRyvvTheme,
   type AssignedDriverSummary,
+  type BookingPaymentMethod,
   type CachedPlaceResult,
-  type CategoryFareEstimate,
   type MapStopPoint,
   type PresetLandmark,
-  type TripEstimateResponse,
   type TripRecord
 } from "@ryvv/mobile-core";
 import { getFleetIconForCode } from "../src/assets";
 
 const BID_STEP_KOBO = 20_000;
+
+/** Lightweight in-session draft memory so navigating Back -> /book preserves user choices */
+let sessionBookingDraft: {
+  pickup?: MapStopPoint;
+  dropoff?: MapStopPoint;
+  paymentMethod?: BookingPaymentMethod;
+} | null = null;
 
 export default function RiderMapBookingScreen() {
   const { theme, isDark } = useRyvvTheme();
@@ -85,17 +98,20 @@ export default function RiderMapBookingScreen() {
       const found = cityLandmarks.find((l) => l.id === params.destId);
       if (found) return found;
     }
-    return cityLandmarks[1]!;
+    return sessionBookingDraft?.dropoff ?? cityLandmarks[1]!;
   }, [cityLandmarks, params.destId]);
 
-  const [pickup, setPickup] = useState<MapStopPoint>(() => cityLandmarks[0]!);
+  const [pickup, setPickup] = useState<MapStopPoint>(
+    () => sessionBookingDraft?.pickup ?? cityLandmarks[0]!
+  );
   const [dropoff, setDropoff] = useState<MapStopPoint>(() => initialDest);
 
-  const [estimate, setEstimate] = useState<TripEstimateResponse | null>(null);
-  const [estimating, setEstimating] = useState(true);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
-  const [proposedFareKobo, setProposedFareKobo] = useState<number>(0);
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD">("CASH");
+  const [bookingState, dispatchBooking] = useReducer(
+    bookingSheetReducer,
+    sessionBookingDraft?.paymentMethod ?? "CASH",
+    createInitialBookingState
+  );
+  const [estimateRetryTick, setEstimateRetryTick] = useState(0);
 
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
   const [assignedDriver, setAssignedDriver] = useState<AssignedDriverSummary | null>(null);
@@ -114,12 +130,23 @@ export default function RiderMapBookingScreen() {
 
   const activeTripRef = useRef<TripRecord | null>(null);
   const assignedDriverRef = useRef<AssignedDriverSummary | null>(null);
+  const submittingRef = useRef(false);
+  const bookingIntentKeyRef = useRef<string>(createIdempotencyKey());
   useEffect(() => {
     activeTripRef.current = activeTrip;
   }, [activeTrip]);
   useEffect(() => {
     assignedDriverRef.current = assignedDriver;
   }, [assignedDriver]);
+
+  // Persist lightweight in-session draft whenever user updates pickup/dropoff/payment
+  useEffect(() => {
+    sessionBookingDraft = {
+      pickup,
+      dropoff,
+      paymentMethod: bookingState.paymentMethod
+    };
+  }, [pickup, dropoff, bookingState.paymentMethod]);
 
   const [pickerTarget, setPickerTarget] = useState<"pickup" | "dropoff" | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -128,6 +155,25 @@ export default function RiderMapBookingScreen() {
   const [sheetHeight, setSheetHeight] = useState(350);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: "info" | "err"; text: string } | null>(null);
+
+  const controlsLocked = busy || Boolean(activeTrip);
+  const derived = useMemo(
+    () => selectBookingDerived(bookingState, { pickup, dropoff, locked: controlsLocked }),
+    [bookingState, pickup, dropoff, controlsLocked]
+  );
+
+  // Rotate booking idempotency key whenever user intentionally modifies route, tier, offer, or payment
+  useEffect(() => {
+    bookingIntentKeyRef.current = createIdempotencyKey();
+  }, [
+    pickup.lat,
+    pickup.lng,
+    dropoff.lat,
+    dropoff.lng,
+    derived.selectedTier?.categoryId,
+    derived.activeBaseFareKobo,
+    bookingState.paymentMethod
+  ]);
 
   const handleSheetLayout = (event: LayoutChangeEvent) => {
     const nextH = Math.round(event.nativeEvent.layout.height);
@@ -231,7 +277,14 @@ export default function RiderMapBookingScreen() {
         payload.status === "NO_DRIVER_FOUND"
       ) {
         socket.leaveTripRoom(payload.tripId);
-        setNotice(null);
+        setNotice(
+          payload.status === "EXPIRED"
+            ? {
+                kind: "info",
+                text: "No driver matched within 3 minutes. Adjust your offer or try another ride tier."
+              }
+            : null
+        );
         setChatOpen(false);
         void syncActiveTrip();
       }
@@ -256,36 +309,48 @@ export default function RiderMapBookingScreen() {
     };
   }, [socket, socketConnected, syncActiveTrip]);
 
-  // Live fare estimate with clean shimmer loading state
+  // Live fare estimate with AbortController (cancels out-of-order requests cleanly) & min-distance guard
   useEffect(() => {
+    const straightM = haversineDistanceMeters(
+      { lat: pickup.lat, lng: pickup.lng },
+      { lat: dropoff.lat, lng: dropoff.lng }
+    );
+    if (straightM < MIN_TRIP_DISTANCE_METERS) {
+      dispatchBooking({
+        type: "ESTIMATE_FAILED",
+        error: "Pickup and destination are too close. Choose a destination at least 200m away."
+      });
+      return;
+    }
+
+    const controller = new AbortController();
     let active = true;
-    setEstimating(true);
+    dispatchBooking({ type: "ESTIMATE_STARTED" });
+
     void api
-      .estimateFares({ lat: pickup.lat, lng: pickup.lng }, { lat: dropoff.lat, lng: dropoff.lng })
+      .estimateFares(
+        { lat: pickup.lat, lng: pickup.lng },
+        { lat: dropoff.lat, lng: dropoff.lng },
+        controller.signal
+      )
       .then((res) => {
-        if (!active) return;
-        const sorted = [...res.estimates].sort(
-          (a, b) => a.recommendedFareKobo - b.recommendedFareKobo
-        );
-        setEstimate({ ...res, estimates: sorted });
-        const first = sorted[0];
-        if (first) {
-          setSelectedCategoryId((prev) =>
-            sorted.some((c) => c.categoryId === prev) ? prev : first.categoryId
-          );
-          setProposedFareKobo(first.recommendedFareKobo);
-        }
+        if (!active || controller.signal.aborted) return;
+        dispatchBooking({ type: "ESTIMATE_SUCCEEDED", payload: res });
       })
       .catch((err) => {
-        if (active) setNotice({ kind: "err", text: (err as Error).message });
-      })
-      .finally(() => {
-        if (active) setEstimating(false);
+        if (!active || controller.signal.aborted) return;
+        if (err instanceof RyvvApiError && err.code === "ABORTED") return;
+        dispatchBooking({
+          type: "ESTIMATE_FAILED",
+          error: (err as Error).message || "Could not load fares. Please retry."
+        });
       });
+
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [api, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng]);
+  }, [api, pickup.lat, pickup.lng, dropoff.lat, dropoff.lng, estimateRetryTick]);
 
   // Cached landmark search via PostGIS pg_trgm
   useEffect(() => {
@@ -295,19 +360,12 @@ export default function RiderMapBookingScreen() {
     }
     const timer = setTimeout(() => {
       void api
-        .searchPlaces(searchQuery.trim(), estimate?.zone.id)
+        .searchPlaces(searchQuery.trim(), bookingState.estimate?.zone.id)
         .then((res) => setCachedResults(res.places))
         .catch(() => setCachedResults([]));
     }, 180);
     return () => clearTimeout(timer);
-  }, [api, pickerTarget, searchQuery, estimate?.zone.id]);
-
-  const selectedTier: CategoryFareEstimate | undefined = useMemo(
-    () =>
-      estimate?.estimates.find((e) => e.categoryId === selectedCategoryId) ??
-      estimate?.estimates[0],
-    [estimate, selectedCategoryId]
-  );
+  }, [api, pickerTarget, searchQuery, bookingState.estimate?.zone.id]);
 
   const handleRecenterGps = async () => {
     try {
@@ -379,29 +437,43 @@ export default function RiderMapBookingScreen() {
   };
 
   const handleRequestRide = async () => {
-    if (!selectedTier) return;
+    if (submittingRef.current || !derived.canSubmit || !derived.selectedTier) return;
+    submittingRef.current = true;
     setBusy(true);
     setNotice(null);
     try {
       const res = await api.createTrip({
+        idempotencyKey: bookingIntentKeyRef.current,
         serviceType: "RIDE",
-        vehicleCategoryId: selectedTier.categoryId,
+        vehicleCategoryId: derived.selectedTier.categoryId,
         pickup: { lat: pickup.lat, lng: pickup.lng, address: pickup.address },
         dropoff: { lat: dropoff.lat, lng: dropoff.lng, address: dropoff.address },
-        paymentMethod,
-        proposedFareKobo: selectedTier.pricingMode === "BIDDING" ? proposedFareKobo : undefined
+        paymentMethod: bookingState.paymentMethod,
+        proposedFareKobo: derived.isBidding ? derived.activeBaseFareKobo : undefined
       });
       setActiveTrip(res.trip);
       socket.joinTripRoom(res.trip.id);
+      if (res.dispatchedDriverIds.length === 0) {
+        const tierLabel = derived.selectedTier.name.replace(/^RYVV\s+/i, "");
+        setNotice({
+          kind: "info",
+          text: `No ${tierLabel} drivers are online nearby right now. We'll keep searching for up to 3 mins, or cancel to try Go.`
+        });
+      }
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
+      if (err instanceof RyvvApiError && err.code === "ACTIVE_TRIP_EXISTS") {
+        void syncActiveTrip();
+      }
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
 
   const handleAcceptOffer = async (offer: TripOfferPayload) => {
-    if (!activeTrip) return;
+    if (!activeTrip || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setNotice(null);
     try {
@@ -412,12 +484,30 @@ export default function RiderMapBookingScreen() {
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
+      submittingRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  const handleDeclineOffer = async (offer: TripOfferPayload) => {
+    if (!activeTrip || submittingRef.current) return;
+    submittingRef.current = true;
+    setBusy(true);
+    setNotice(null);
+    try {
+      await api.rejectTripOffer(activeTrip.id, offer.offerId);
+      setIncomingOffers((prev) => prev.filter((o) => o.offerId !== offer.offerId));
+    } catch (err) {
+      setNotice({ kind: "err", text: (err as Error).message });
+    } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
 
   const handleCancelTrip = async (reason = "Cancelled by rider") => {
-    if (!activeTrip) return;
+    if (!activeTrip || submittingRef.current) return;
+    submittingRef.current = true;
     setBusy(true);
     setNotice(null);
     try {
@@ -427,9 +517,12 @@ export default function RiderMapBookingScreen() {
       setAssignedDriver(null);
       setIncomingOffers([]);
       setCancelModalOpen(false);
+      bookingIntentKeyRef.current = createIdempotencyKey();
+      dispatchBooking({ type: "RESET_TO_SELECTED_TIER_SUGGESTED" });
     } catch (err) {
       setNotice({ kind: "err", text: (err as Error).message });
     } finally {
+      submittingRef.current = false;
       setBusy(false);
     }
   };
@@ -500,16 +593,20 @@ export default function RiderMapBookingScreen() {
     setSearchQuery("");
   };
 
-  const isBidding = selectedTier?.pricingMode === "BIDDING";
-  const digitalBookingFeeKobo = estimate?.zone.digitalBookingFeeKobo ?? 15_000;
-  const activeBaseFareKobo = selectedTier
-    ? isBidding
-      ? proposedFareKobo
-      : selectedTier.recommendedFareKobo
-    : 0;
-  const totalWithFeeKobo =
-    paymentMethod === "CARD" ? activeBaseFareKobo + digitalBookingFeeKobo : activeBaseFareKobo;
-  const atBidFloor = selectedTier ? proposedFareKobo <= selectedTier.minBidFareKobo : true;
+  const {
+    selectedTier,
+    isBidding,
+    digitalBookingFeeKobo,
+    activeBaseFareKobo,
+    atBidFloor,
+    atBidCeiling,
+    sameStopError,
+    canSubmit,
+    ctaLabel
+  } = derived;
+  const estimate = bookingState.estimate;
+  const estimating = bookingState.estimating;
+  const paymentMethod = bookingState.paymentMethod;
 
   return (
     <View style={[styles.root, { backgroundColor: theme.bg.canvas }]}>
@@ -674,8 +771,18 @@ export default function RiderMapBookingScreen() {
                     {activeTrip.paymentMethod === "CARD" ? "PAYSTACK" : "CASH"}
                   </Text>
                   <Text style={[styles.activeFare, { color: theme.text.primary }]}>
-                    {formatNgnFromKobo(activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo)}
+                    {formatNgnFromKobo(
+                      (activeTrip.agreedFareKobo ?? activeTrip.proposedFareKobo) +
+                        (activeTrip.paymentMethod === "CARD"
+                          ? (activeTrip.riderBookingFeeKobo ?? digitalBookingFeeKobo)
+                          : 0)
+                    )}
                   </Text>
+                  {activeTrip.paymentMethod === "CARD" ? (
+                    <Text style={[styles.fareBadgeSub, { color: theme.text.muted }]}>
+                      incl. {formatNgnFromKobo(activeTrip.riderBookingFeeKobo ?? digitalBookingFeeKobo)} fee
+                    </Text>
+                  ) : null}
                 </View>
               </View>
 
@@ -934,12 +1041,38 @@ export default function RiderMapBookingScreen() {
                                 {formatNgnFromKobo(offer.offeredFareKobo)}
                               </Text>
                             </View>
-                            <RyvvButton
-                              label="Accept offer"
-                              loading={busy}
-                              onPress={() => void handleAcceptOffer(offer)}
-                              style={styles.miniAccept}
-                            />
+                            <View style={styles.offerBtnGroup}>
+                              <RyvvPressableScale
+                                scaleTo={0.94}
+                                disabled={busy}
+                                onPress={() => void handleDeclineOffer(offer)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Decline offer from ${offer.driverName}`}
+                                style={[
+                                  styles.declineOfferBtn,
+                                  {
+                                    backgroundColor: theme.bg.canvas,
+                                    borderColor: theme.border.strong,
+                                    opacity: busy ? 0.5 : 1
+                                  }
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.declineOfferText,
+                                    { color: theme.text.secondary }
+                                  ]}
+                                >
+                                  Decline
+                                </Text>
+                              </RyvvPressableScale>
+                              <RyvvButton
+                                label="Accept"
+                                loading={busy}
+                                onPress={() => void handleAcceptOffer(offer)}
+                                style={styles.miniAccept}
+                              />
+                            </View>
                           </View>
                         </View>
                       );
@@ -1028,6 +1161,38 @@ export default function RiderMapBookingScreen() {
             </RyvvFadeSlide>
           ) : (
             <RyvvFadeSlide key="configure-ride" distance={10} duration={280} style={{ gap: 12 }}>
+              {/* Inline Estimate Failure / Same-Stop Guard with Retry */}
+              {sameStopError || bookingState.estimateError ? (
+                <View
+                  style={[
+                    styles.estimateAlertBox,
+                    {
+                      backgroundColor: theme.semantic.dangerBg,
+                      borderColor: theme.semantic.dangerBorder
+                    }
+                  ]}
+                >
+                  <Text style={[styles.noticeText, { color: theme.semantic.dangerText }]}>
+                    {sameStopError ?? bookingState.estimateError}
+                  </Text>
+                  {!sameStopError ? (
+                    <RyvvPressableScale
+                      scaleTo={0.94}
+                      onPress={() => setEstimateRetryTick((t) => t + 1)}
+                      style={[
+                        styles.retryChip,
+                        { backgroundColor: theme.bg.canvas, borderColor: theme.border.strong }
+                      ]}
+                    >
+                      <RefreshCw size={13} color={theme.text.primary} />
+                      <Text style={[styles.retryChipText, { color: theme.text.primary }]}>
+                        Retry
+                      </Text>
+                    </RyvvPressableScale>
+                  ) : null}
+                </View>
+              ) : null}
+
               {/* 3-Column Equal-Width Vehicle Grid — Shimmer Skeleton While Estimating, Tactile Spring Cards When Ready */}
               <View style={styles.tierGrid}>
                 {estimating || !estimate
@@ -1060,16 +1225,21 @@ export default function RiderMapBookingScreen() {
                         >
                           <RyvvPressableScale
                             scaleTo={0.94}
-                            onPress={() => {
-                              setSelectedCategoryId(tier.categoryId);
-                              setProposedFareKobo(tier.recommendedFareKobo);
-                            }}
+                            disabled={controlsLocked || bookingState.estimateStale}
+                            onPress={() =>
+                              dispatchBooking({
+                                type: "SELECT_TIER",
+                                categoryId: tier.categoryId,
+                                locked: controlsLocked
+                              })
+                            }
                             style={[
                               styles.tierCard,
                               {
                                 backgroundColor: active ? theme.bg.subtleTint : theme.bg.surface,
                                 borderColor: active ? theme.brand.velocitySky : theme.border.subtle,
                                 borderWidth: active ? 2 : 1.25,
+                                opacity: controlsLocked || bookingState.estimateStale ? 0.55 : 1,
                                 transform: [{ translateY: active ? -2 : 0 }]
                               }
                             ]}
@@ -1083,6 +1253,8 @@ export default function RiderMapBookingScreen() {
                             </RyvvValuePop>
                             <Text
                               numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.82}
                               style={[
                                 styles.tierLabel,
                                 { color: active ? theme.text.brandAccent : theme.text.primary }
@@ -1092,6 +1264,8 @@ export default function RiderMapBookingScreen() {
                             </Text>
                             <Text
                               numberOfLines={1}
+                              adjustsFontSizeToFit
+                              minimumFontScale={0.8}
                               style={[styles.tierFare, { color: theme.text.primary }]}
                             >
                               {formatNgnFromKobo(tier.recommendedFareKobo)}
@@ -1105,17 +1279,22 @@ export default function RiderMapBookingScreen() {
               {/* Sculpted Destination Bar */}
               <RyvvPressableScale
                 scaleTo={0.985}
+                disabled={controlsLocked}
                 onPress={() => setPickerTarget("dropoff")}
                 style={[
                   styles.whereInput,
-                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                  {
+                    backgroundColor: theme.bg.surface,
+                    borderColor: theme.border.subtle,
+                    opacity: controlsLocked ? 0.6 : 1
+                  }
                 ]}
               >
                 <RyvvIconBadge tone="brand" size={34}>
                   <Search size={16} color={theme.text.brandAccent} />
                 </RyvvIconBadge>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={[styles.whereLabel, { color: theme.text.muted }]}>
+                  <Text style={[styles.whereLabel, { color: theme.text.muted }]} numberOfLines={1}>
                     {isBidding ? "DESTINATION · SET YOUR FARE" : "DESTINATION"}
                   </Text>
                   <Text style={[styles.whereValue, { color: theme.text.primary }]} numberOfLines={1}>
@@ -1138,21 +1317,27 @@ export default function RiderMapBookingScreen() {
                 )}
               </RyvvPressableScale>
 
-              {/* Pristine Symmetric Fair-Offer Dial with Micro-Pop Number Physics */}
-              {isBidding && selectedTier ? (
+              {/* Pristine Symmetric Fair-Offer Dial with Min Floor & 2.5x/₦250k Max Ceiling */}
+              {isBidding && selectedTier && !sameStopError ? (
                 <View
                   style={[
                     styles.offerDial,
-                    { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                    {
+                      backgroundColor: theme.bg.surface,
+                      borderColor: theme.border.subtle,
+                      opacity: controlsLocked || estimating || bookingState.estimateStale ? 0.55 : 1
+                    }
                   ]}
                 >
                   <RyvvPressableScale
-                    disabled={atBidFloor}
+                    disabled={atBidFloor || controlsLocked || estimating || bookingState.estimateStale}
                     scaleTo={0.92}
                     onPress={() =>
-                      setProposedFareKobo((p) =>
-                        Math.max(selectedTier.minBidFareKobo, p - BID_STEP_KOBO)
-                      )
+                      dispatchBooking({
+                        type: "ADJUST_OFFER",
+                        deltaKobo: -BID_STEP_KOBO,
+                        locked: controlsLocked
+                      })
                     }
                     accessibilityLabel="Decrease offer by 200 Naira"
                     style={[
@@ -1160,7 +1345,10 @@ export default function RiderMapBookingScreen() {
                       {
                         backgroundColor: theme.bg.canvas,
                         borderColor: theme.border.strong,
-                        opacity: atBidFloor ? 0.38 : 1
+                        opacity:
+                          atBidFloor || controlsLocked || estimating || bookingState.estimateStale
+                            ? 0.38
+                            : 1
                       }
                     ]}
                   >
@@ -1169,25 +1357,41 @@ export default function RiderMapBookingScreen() {
                   </RyvvPressableScale>
 
                   <View style={styles.offerCenter}>
-                    <Text style={[styles.offerCaption, { color: theme.text.muted }]}>
+                    <Text style={[styles.offerCaption, { color: theme.text.muted }]} numberOfLines={1}>
                       YOUR FAIR OFFER
                     </Text>
-                    <RyvvValuePop triggerKey={proposedFareKobo}>
-                      <Text style={[styles.offerNum, { color: theme.text.primary }]}>
-                        {formatNgnFromKobo(proposedFareKobo)}
+                    <RyvvValuePop triggerKey={activeBaseFareKobo}>
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                        style={[styles.offerNum, { color: theme.text.primary }]}
+                      >
+                        {formatNgnFromKobo(activeBaseFareKobo)}
                       </Text>
                     </RyvvValuePop>
                   </View>
 
                   <RyvvPressableScale
+                    disabled={atBidCeiling || controlsLocked || estimating || bookingState.estimateStale}
                     scaleTo={0.92}
-                    onPress={() => setProposedFareKobo((p) => p + BID_STEP_KOBO)}
+                    onPress={() =>
+                      dispatchBooking({
+                        type: "ADJUST_OFFER",
+                        deltaKobo: BID_STEP_KOBO,
+                        locked: controlsLocked
+                      })
+                    }
                     accessibilityLabel="Increase offer by 200 Naira"
                     style={[
                       styles.dialStepBtn,
                       {
                         backgroundColor: theme.bg.subtleTint,
-                        borderColor: theme.border.brand
+                        borderColor: theme.border.brand,
+                        opacity:
+                          atBidCeiling || controlsLocked || estimating || bookingState.estimateStale
+                            ? 0.38
+                            : 1
                       }
                     ]}
                   >
@@ -1209,11 +1413,22 @@ export default function RiderMapBookingScreen() {
                 borderRadius={13}
                 style={[
                   styles.paymentSwitchTrack,
-                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                  {
+                    backgroundColor: theme.bg.surface,
+                    borderColor: theme.border.subtle,
+                    opacity: controlsLocked ? 0.6 : 1
+                  }
                 ]}
               >
                 <Pressable
-                  onPress={() => setPaymentMethod("CASH")}
+                  disabled={controlsLocked}
+                  onPress={() =>
+                    dispatchBooking({
+                      type: "SET_PAYMENT_METHOD",
+                      paymentMethod: "CASH",
+                      locked: controlsLocked
+                    })
+                  }
                   accessibilityRole="radio"
                   accessibilityState={{ checked: paymentMethod === "CASH" }}
                   style={styles.paymentSegment}
@@ -1222,8 +1437,9 @@ export default function RiderMapBookingScreen() {
                     size={17}
                     color={paymentMethod === "CASH" ? theme.text.brandAccent : theme.text.muted}
                   />
-                  <View>
+                  <View style={{ flexShrink: 1 }}>
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.paySegTitle,
                         {
@@ -1234,14 +1450,21 @@ export default function RiderMapBookingScreen() {
                     >
                       Cash / Transfer
                     </Text>
-                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>
+                    <Text numberOfLines={1} style={[styles.paySegSub, { color: theme.text.muted }]}>
                       Pay driver · ₦0 fee
                     </Text>
                   </View>
                 </Pressable>
 
                 <Pressable
-                  onPress={() => setPaymentMethod("CARD")}
+                  disabled={controlsLocked}
+                  onPress={() =>
+                    dispatchBooking({
+                      type: "SET_PAYMENT_METHOD",
+                      paymentMethod: "CARD",
+                      locked: controlsLocked
+                    })
+                  }
                   accessibilityRole="radio"
                   accessibilityState={{ checked: paymentMethod === "CARD" }}
                   style={styles.paymentSegment}
@@ -1250,8 +1473,9 @@ export default function RiderMapBookingScreen() {
                     size={17}
                     color={paymentMethod === "CARD" ? theme.text.brandAccent : theme.text.muted}
                   />
-                  <View>
+                  <View style={{ flexShrink: 1 }}>
                     <Text
+                      numberOfLines={1}
                       style={[
                         styles.paySegTitle,
                         {
@@ -1262,7 +1486,7 @@ export default function RiderMapBookingScreen() {
                     >
                       Pay in app
                     </Text>
-                    <Text style={[styles.paySegSub, { color: theme.text.muted }]}>
+                    <Text numberOfLines={1} style={[styles.paySegSub, { color: theme.text.muted }]}>
                       Card · +{formatNgnFromKobo(digitalBookingFeeKobo)}
                     </Text>
                   </View>
@@ -1271,15 +1495,9 @@ export default function RiderMapBookingScreen() {
 
               {/* Primary Gradient CTA */}
               <RyvvButton
-                label={
-                  selectedTier
-                    ? isBidding
-                      ? `Find a driver · ${formatNgnFromKobo(totalWithFeeKobo)}`
-                      : `Book ${selectedTier.name} · ${formatNgnFromKobo(totalWithFeeKobo)}`
-                    : "Calculating route..."
-                }
+                label={ctaLabel}
                 loading={busy}
-                disabled={!selectedTier}
+                disabled={!canSubmit}
                 onPress={() => void handleRequestRide()}
               />
             </RyvvFadeSlide>
@@ -1579,6 +1797,27 @@ const styles = StyleSheet.create({
   },
   fareBadgeLabel: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.8 },
   activeFare: { fontSize: 18, fontWeight: "900", marginTop: 1 },
+  fareBadgeSub: { fontSize: 10, fontWeight: "600", marginTop: 1 },
+  estimateAlertBox: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  retryChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 6
+  },
+  retryChipText: { fontSize: 12, fontWeight: "800" },
   pinRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1687,7 +1926,17 @@ const styles = StyleSheet.create({
   },
   offerFareLabel: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.8 },
   offerFare: { fontSize: 20, fontWeight: "900", letterSpacing: -0.4, marginTop: 1 },
-  miniAccept: { minHeight: 42, minWidth: 132, paddingHorizontal: 18 },
+  offerBtnGroup: { flexDirection: "row", alignItems: "center", gap: 8 },
+  declineOfferBtn: {
+    minHeight: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  declineOfferText: { fontSize: 13.5, fontWeight: "700" },
+  miniAccept: { minHeight: 42, minWidth: 108, paddingHorizontal: 16 },
   safetyDock: {
     flexDirection: "row",
     gap: 10

@@ -302,12 +302,27 @@ export default function DriverDispatchScreen() {
       }
     };
 
+    const onOfferRejected = (payload: {
+      tripId: string;
+      offerId: string;
+      offeredFareKobo: number;
+      reason?: string;
+    }) => {
+      setBanner({
+        kind: "info",
+        text: `Rider declined your ${formatNgnFromKobo(payload.offeredFareKobo)} offer. You can send a lower counter-offer if still open.`
+      });
+      void loadDriverState();
+    };
+
     raw.on("driver:trip:request", onTripRequest);
     raw.on("trip:state:updated", onTripState);
+    raw.on("trip:offer:rejected", onOfferRejected);
 
     return () => {
       raw.off("driver:trip:request", onTripRequest);
       raw.off("trip:state:updated", onTripState);
+      raw.off("trip:offer:rejected", onOfferRejected);
     };
   }, [socket, socketConnected, loadDriverState]);
 
@@ -394,6 +409,19 @@ export default function DriverDispatchScreen() {
         kind: "info",
         text: `Sent offer of ${formatNgnFromKobo(offeredFareKobo)} to rider.`
       });
+    } catch (err) {
+      setBanner({ kind: "err", text: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeclineRequest = async (req: IncomingTripRequest) => {
+    setBusy(true);
+    setBanner(null);
+    try {
+      await api.declineTripRequest(req.tripId);
+      setIncomingRequests((prev) => prev.filter((r) => r.tripId !== req.tripId));
     } catch (err) {
       setBanner({ kind: "err", text: (err as Error).message });
     } finally {
@@ -1086,16 +1114,39 @@ export default function DriverDispatchScreen() {
                     </View>
                   </View>
 
-                  {/* Primary Full-Width RYVV Gradient Accept Button */}
-                  <RyvvButton
-                    label={`Accept · ${formatNgnFromKobo(req.proposedFareKobo)}`}
-                    loading={busy}
-                    onPress={() =>
-                      req.pricingMode === "FIXED"
-                        ? void handleAcceptFixed(req)
-                        : void handleSendOffer(req, 0)
-                    }
-                  />
+                  {/* Primary Full-Width RYVV Gradient Accept + Decline Row */}
+                  <View style={styles.reqPrimaryRow}>
+                    <RyvvPressableScale
+                      scaleTo={0.94}
+                      disabled={busy}
+                      onPress={() => void handleDeclineRequest(req)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Decline ride request"
+                      style={[
+                        styles.reqDeclineBtn,
+                        {
+                          backgroundColor: theme.bg.canvas,
+                          borderColor: theme.border.strong,
+                          opacity: busy ? 0.5 : 1
+                        }
+                      ]}
+                    >
+                      <Text style={[styles.reqDeclineText, { color: theme.text.secondary }]}>
+                        Decline
+                      </Text>
+                    </RyvvPressableScale>
+                    <View style={{ flex: 1 }}>
+                      <RyvvButton
+                        label={`Accept · ${formatNgnFromKobo(req.proposedFareKobo)}`}
+                        loading={busy}
+                        onPress={() =>
+                          req.pricingMode === "FIXED"
+                            ? void handleAcceptFixed(req)
+                            : void handleSendOffer(req, 0)
+                        }
+                      />
+                    </View>
+                  </View>
 
                   {/* Sculpted Secondary Counter-Offer Row (inDrive Bidding Mode) */}
                   {req.pricingMode === "BIDDING" ? (
@@ -1491,6 +1542,16 @@ const styles = StyleSheet.create({
   reqAddr: { fontSize: 14, fontWeight: "800", marginTop: 1 },
   reqDrop: { fontSize: 14, fontWeight: "700", marginTop: 1 },
   counterCaption: { fontSize: 10, fontWeight: "800", letterSpacing: 1, textAlign: "center" },
+  reqPrimaryRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  reqDeclineBtn: {
+    minHeight: 50,
+    borderRadius: 25,
+    borderWidth: 1,
+    paddingHorizontal: 16,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  reqDeclineText: { fontSize: 13.5, fontWeight: "700" },
   bidRow: { flexDirection: "row", gap: 8 },
   bidChip: {
     minHeight: 48,

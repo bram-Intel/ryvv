@@ -26,6 +26,8 @@ import {
   computeSettlementSplit,
   getInitialMatchingStatus,
   haversineDistanceMeters,
+  MAX_INTRA_CITY_DISTANCE_METERS,
+  MIN_TRIP_DISTANCE_METERS,
   resolveEffectiveCommissionBps,
   validateBidProposal,
   type AcceptTripOfferInput,
@@ -62,7 +64,13 @@ export class TripDomainError extends Error {
 
 const OFFER_TTL_SECONDS = 60;
 const REQUEST_EXPIRY_SECONDS = 180;
+const MAX_OFFERS_PER_DRIVER_PER_TRIP = 2;
+const DECLINED_SET_TTL_SECONDS = 600;
 const EXPANDING_RADII_METERS = [3_000, 6_000, 10_000] as const;
+
+function declinedDriversRedisKey(tripId: string): string {
+  return `trip:declined:${tripId}`;
+}
 
 function buildPricingRule(
   category: typeof vehicleCategories.$inferSelect,
@@ -89,22 +97,6 @@ function resolveEffectivePricingMode(
   return "FIXED";
 }
 
-/**
- * Estimates road distance & Lagos/Abuja traffic-aware duration locally before optional Google Routes call.
- */
-function estimateRouteMetrics(
-  pickup: { lat: number; lng: number },
-  dropoff: { lat: number; lng: number },
-  zoneSlug: string
-): { distanceMeters: number; durationSeconds: number } {
-  const straightMeters = haversineDistanceMeters(pickup, dropoff);
-  const roadMeters = Math.max(500, Math.round(straightMeters * 1.28));
-  // Traffic-aware urban baseline: Lagos ~24 km/h (6.67 m/s), Abuja ~38 km/h (10.55 m/s)
-  const avgSpeedMps = zoneSlug === "lagos" ? 6.67 : 10.55;
-  const durationSeconds = Math.max(180, Math.round(roadMeters / avgSpeedMps));
-  return { distanceMeters: roadMeters, durationSeconds };
-}
-
 export class TripService {
   constructor(
     private readonly db: RyvvDatabase,
@@ -122,7 +114,11 @@ export class TripService {
     return raw.startsWith("http://") || raw.startsWith("https://") ? raw : null;
   }
 
-  private async resolveZoneByPoint(lat: number, lng: number) {
+  private async resolveZoneByPoint(
+    lat: number,
+    lng: number,
+    pointLabel: "pickup" | "dropoff" = "pickup"
+  ) {
     const [zone] = await this.db
       .select()
       .from(serviceZones)
@@ -137,11 +133,54 @@ export class TripService {
     if (!zone) {
       throw new TripDomainError(
         404,
-        "OUTSIDE_SERVICE_AREA",
-        "Pickup location is outside RYVV service zones."
+        pointLabel === "dropoff" ? "DROPOFF_OUTSIDE_SERVICE_AREA" : "OUTSIDE_SERVICE_AREA",
+        pointLabel === "dropoff"
+          ? "Destination is outside RYVV active service zones."
+          : "Pickup location is outside RYVV service zones."
       );
     }
     return zone;
+  }
+
+  private async validateTripEndpointsAndRoute(
+    pickup: { lat: number; lng: number },
+    dropoff: { lat: number; lng: number }
+  ) {
+    const straightMeters = haversineDistanceMeters(pickup, dropoff);
+    if (straightMeters < MIN_TRIP_DISTANCE_METERS) {
+      throw new TripDomainError(
+        400,
+        "PICKUP_DROPOFF_TOO_CLOSE",
+        `Pickup and destination must be at least ${MIN_TRIP_DISTANCE_METERS}m apart.`
+      );
+    }
+
+    const pickupZone = await this.resolveZoneByPoint(pickup.lat, pickup.lng, "pickup");
+    const dropoffZone = await this.resolveZoneByPoint(dropoff.lat, dropoff.lng, "dropoff");
+    if (dropoffZone.id !== pickupZone.id) {
+      throw new TripDomainError(
+        400,
+        "DROPOFF_OUTSIDE_SERVICE_AREA",
+        `Destination must be within ${pickupZone.name}.`
+      );
+    }
+
+    const route = await computeRoadRoute({
+      redis: this.redis,
+      pickup,
+      dropoff,
+      zoneSlug: pickupZone.slug
+    });
+
+    if (route.distanceMeters > MAX_INTRA_CITY_DISTANCE_METERS) {
+      throw new TripDomainError(
+        400,
+        "TRIP_DISTANCE_EXCEEDS_LIMIT",
+        `Trip distance exceeds the ${Math.round(MAX_INTRA_CITY_DISTANCE_METERS / 1000)} km intra-city maximum.`
+      );
+    }
+
+    return { zone: pickupZone, route };
   }
 
   private async dispatchToNearbyDrivers(params: {
@@ -247,13 +286,7 @@ export class TripService {
     pickup: { lat: number; lng: number };
     dropoff: { lat: number; lng: number };
   }) {
-    const zone = await this.resolveZoneByPoint(input.pickup.lat, input.pickup.lng);
-    const route = await computeRoadRoute({
-      redis: this.redis,
-      pickup: input.pickup,
-      dropoff: input.dropoff,
-      zoneSlug: zone.slug
-    });
+    const { zone, route } = await this.validateTripEndpointsAndRoute(input.pickup, input.dropoff);
     const { distanceMeters, durationSeconds } = route;
 
     const categories = await this.db
@@ -284,7 +317,7 @@ export class TripService {
           zone.pricingMode,
           cat.pricingModeOverride
         );
-        const bidFloor = validateBidProposal(breakdown.totalFareKobo, breakdown.totalFareKobo, rule);
+        const bidBounds = validateBidProposal(breakdown.totalFareKobo, breakdown.totalFareKobo, rule);
 
         return {
           categoryId: cat.id,
@@ -293,7 +326,8 @@ export class TripService {
           seatCapacity: cat.seatCapacity,
           pricingMode: effectivePricingMode,
           recommendedFareKobo: breakdown.totalFareKobo,
-          minBidFareKobo: bidFloor.minAllowedKobo,
+          minBidFareKobo: bidBounds.minAllowedKobo,
+          maxBidFareKobo: bidBounds.maxAllowedKobo,
           breakdown
         };
       })
@@ -302,7 +336,7 @@ export class TripService {
 
   /** Idempotent Trip Creation supporting both FIXED (Bolt/Uber) and BIDDING (inDrive) modes */
   async createTrip(riderId: string, input: CreateTripRequestInput) {
-    // Idempotency replay protection (essential for flaky mobile networks)
+    // Idempotency replay protection (essential for flaky mobile networks & double taps)
     const [existing] = await this.db
       .select()
       .from(trips)
@@ -316,7 +350,23 @@ export class TripService {
       return { trip: existing, idempotentReplay: true, dispatchedDriverIds: [] as string[] };
     }
 
-    const zone = await this.resolveZoneByPoint(input.pickup.lat, input.pickup.lng);
+    // Prevent a rider from opening duplicate simultaneous active rides
+    const [alreadyActive] = await this.db
+      .select({ id: trips.id, status: trips.status })
+      .from(trips)
+      .where(and(eq(trips.riderId, riderId), inArray(trips.status, Array.from(ACTIVE_TRIP_STATES))))
+      .limit(1);
+
+    if (alreadyActive) {
+      throw new TripDomainError(
+        409,
+        "ACTIVE_TRIP_EXISTS",
+        "You already have an active ride request. Cancel or complete it before booking another.",
+        { activeTripId: alreadyActive.id }
+      );
+    }
+
+    const { zone, route } = await this.validateTripEndpointsAndRoute(input.pickup, input.dropoff);
     const [category] = await this.db
       .select()
       .from(vehicleCategories)
@@ -341,11 +391,7 @@ export class TripService {
       zone.pricingMode,
       category.pricingModeOverride
     );
-    const { distanceMeters, durationSeconds } = estimateRouteMetrics(
-      input.pickup,
-      input.dropoff,
-      zone.slug
-    );
+    const { distanceMeters, durationSeconds } = route;
     const rule = buildPricingRule(category, zone);
     const estimate = calculateFareEstimate({ distanceMeters, durationSeconds, rule });
 
@@ -358,10 +404,18 @@ export class TripService {
           rule
         );
         if (!bidCheck.valid) {
-          throw new TripDomainError(400, "INVALID_BID_FLOOR", bidCheck.reason ?? "Bid too low.", {
-            minAllowedKobo: bidCheck.minAllowedKobo,
-            recommendedKobo: bidCheck.recommendedKobo
-          });
+          throw new TripDomainError(
+            400,
+            input.proposedFareKobo > bidCheck.maxAllowedKobo
+              ? "INVALID_BID_CEILING"
+              : "INVALID_BID_FLOOR",
+            bidCheck.reason ?? "Invalid bid amount.",
+            {
+              minAllowedKobo: bidCheck.minAllowedKobo,
+              maxAllowedKobo: bidCheck.maxAllowedKobo,
+              recommendedKobo: bidCheck.recommendedKobo
+            }
+          );
         }
         proposedFareKobo = input.proposedFareKobo;
       }
@@ -371,6 +425,9 @@ export class TripService {
     assertTripTransition("REQUESTED", nextStatus);
 
     const pickupPin = String(crypto.randomInt(1000, 10_000));
+    const isDigitalPayment =
+      input.paymentMethod === "CARD" || input.paymentMethod === "BANK_TRANSFER";
+    const riderBookingFeeKobo = isDigitalPayment ? zone.digitalBookingFeeKobo : 0;
 
     const [created] = await this.db
       .insert(trips)
@@ -394,6 +451,7 @@ export class TripService {
         estimatedDurationS: durationSeconds,
         recommendedFareKobo: estimate.totalFareKobo,
         proposedFareKobo,
+        riderBookingFeeKobo,
         pickupPin,
         notes: input.notes ?? null
       })
@@ -486,7 +544,32 @@ export class TripService {
       minBidRatioBps: category?.minBidRatioBps ?? 7_500
     });
     if (!floorCheck.valid) {
-      throw new TripDomainError(400, "INVALID_OFFER_AMOUNT", floorCheck.reason ?? "Offer too low.");
+      throw new TripDomainError(
+        400,
+        "INVALID_OFFER_AMOUNT",
+        floorCheck.reason ?? "Offer amount out of allowed range."
+      );
+    }
+
+    // Standard inDrive rule: allow up to 2 offers per driver per trip (1 initial + 1 revised after decline)
+    const priorOffers = await this.db
+      .select({ id: tripOffers.id, status: tripOffers.status })
+      .from(tripOffers)
+      .where(and(eq(tripOffers.tripId, trip.id), eq(tripOffers.driverId, driver.id)));
+
+    if (priorOffers.some((o) => o.status === "PENDING")) {
+      throw new TripDomainError(
+        409,
+        "OFFER_ALREADY_PENDING",
+        "You already have a pending offer on this ride."
+      );
+    }
+    if (priorOffers.length >= MAX_OFFERS_PER_DRIVER_PER_TRIP) {
+      throw new TripDomainError(
+        409,
+        "MAX_OFFERS_PER_TRIP_REACHED",
+        "Maximum counter-offers reached for this trip."
+      );
     }
 
     const expiresAt = new Date(Date.now() + OFFER_TTL_SECONDS * 1_000);
@@ -538,6 +621,168 @@ export class TripService {
       .catch(() => undefined);
 
     return { offer: offer!, idempotentReplay: false };
+  }
+
+  /**
+   * inDrive Mode: Rider declines a specific driver's counter-offer.
+   * Marks offer REJECTED and notifies the driver in real time so they may submit one revised offer.
+   */
+  async rejectTripOffer(riderId: string, tripId: string, offerId: string) {
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, status: trips.status })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip || trip.riderId !== riderId) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+    if (trip.status !== "BIDDING_OPEN") {
+      throw new TripDomainError(409, "BIDDING_NOT_OPEN", "Trip is no longer open for bidding.");
+    }
+
+    const [offer] = await this.db
+      .select()
+      .from(tripOffers)
+      .where(and(eq(tripOffers.id, offerId), eq(tripOffers.tripId, trip.id)))
+      .limit(1);
+
+    if (!offer || offer.status !== "PENDING") {
+      throw new TripDomainError(409, "OFFER_UNAVAILABLE", "Offer is no longer pending.");
+    }
+
+    const now = new Date();
+    const [rejected] = await this.db
+      .update(tripOffers)
+      .set({ status: "REJECTED", updatedAt: now })
+      .where(eq(tripOffers.id, offer.id))
+      .returning();
+
+    const [drv] = await this.db
+      .select({ userId: driverProfiles.userId })
+      .from(driverProfiles)
+      .where(eq(driverProfiles.id, offer.driverId))
+      .limit(1);
+
+    if (drv?.userId) {
+      this.realtime.emitTripOfferRejected(drv.userId, {
+        tripId: trip.id,
+        offerId: offer.id,
+        offeredFareKobo: offer.offeredFareKobo,
+        reason: "Rider declined your offer"
+      });
+    }
+
+    return { offer: rejected! };
+  }
+
+  /**
+   * Driver declines an incoming trip request.
+   * Permanently hides it from this driver's openRequests (via Redis set) and, in FIXED mode,
+   * immediately dispatches to the next eligible nearby driver.
+   */
+  async declineTripRequest(driverUserId: string, tripId: string) {
+    const [driver] = await this.db
+      .select({ id: driverProfiles.id, zoneId: driverProfiles.zoneId })
+      .from(driverProfiles)
+      .where(eq(driverProfiles.userId, driverUserId))
+      .limit(1);
+
+    if (!driver) {
+      throw new TripDomainError(404, "DRIVER_NOT_FOUND", "Driver profile not found.");
+    }
+
+    const [trip] = await this.db
+      .select()
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+
+    const declineKey = declinedDriversRedisKey(trip.id);
+    await this.redis.sadd(declineKey, driver.id);
+    await this.redis.expire(declineKey, DECLINED_SET_TTL_SECONDS);
+
+    let redispatchedDriverIds: string[] = [];
+    if (trip.pricingMode === "FIXED" && trip.status === "DISPATCHING") {
+      const declinedMembers = await this.redis.smembers(declineKey);
+      redispatchedDriverIds = await this.dispatchToNearbyDrivers({
+        trip,
+        excludeDriverIds: new Set(declinedMembers)
+      });
+    }
+
+    return { declined: true, tripId: trip.id, redispatchedDriverIds };
+  }
+
+  /**
+   * Sweeps expired driver offers (> OFFER_TTL_SECONDS) and unmatched trips (> REQUEST_EXPIRY_SECONDS)
+   * so riders never spin forever and stale counter-offers disappear automatically.
+   */
+  async sweepExpiredTripsAndOffers(now = new Date()): Promise<{
+    expiredOffersCount: number;
+    expiredTripsCount: number;
+  }> {
+    // 1. Expire stale PENDING offers past expiresAt
+    const nowIso = now.toISOString();
+    const staleOffers = await this.db
+      .update(tripOffers)
+      .set({ status: "EXPIRED", updatedAt: now })
+      .where(and(eq(tripOffers.status, "PENDING"), sql`${tripOffers.expiresAt} < ${nowIso}::timestamptz`))
+      .returning({ id: tripOffers.id, tripId: tripOffers.tripId });
+
+    if (staleOffers.length > 0) {
+      const tripIds = Array.from(new Set(staleOffers.map((o) => o.tripId)));
+      const tripOwners = await this.db
+        .select({ id: trips.id, riderId: trips.riderId })
+        .from(trips)
+        .where(inArray(trips.id, tripIds));
+      const riderByTrip = new Map(tripOwners.map((t) => [t.id, t.riderId]));
+
+      for (const offer of staleOffers) {
+        const riderId = riderByTrip.get(offer.tripId);
+        if (riderId) {
+          this.realtime.emitTripOfferExpired(riderId, offer.tripId, offer.id);
+        }
+      }
+    }
+
+    // 2. Expire unmatched BIDDING_OPEN / DISPATCHING trips older than REQUEST_EXPIRY_SECONDS
+    const tripCutoffIso = new Date(now.getTime() - REQUEST_EXPIRY_SECONDS * 1_000).toISOString();
+    const staleTrips = await this.db
+      .update(trips)
+      .set({
+        status: "EXPIRED",
+        cancellationReason: "No driver matched within 3 minutes",
+        updatedAt: now
+      })
+      .where(
+        and(
+          inArray(trips.status, ["BIDDING_OPEN", "DISPATCHING", "REDISPATCHING"]),
+          sql`${trips.createdAt} < ${tripCutoffIso}::timestamptz`
+        )
+      )
+      .returning();
+
+    for (const t of staleTrips) {
+      this.realtime.emitTripStateUpdate(t.id, t.riderId, null, {
+        tripId: t.id,
+        status: "EXPIRED",
+        version: t.version,
+        pricingMode: t.pricingMode,
+        agreedFareKobo: null,
+        driverId: null,
+        updatedAtIso: now.toISOString()
+      });
+    }
+
+    return {
+      expiredOffersCount: staleOffers.length,
+      expiredTripsCount: staleTrips.length
+    };
   }
 
   /**
@@ -1326,7 +1571,7 @@ export class TripService {
         ]);
 
         if (primaryVeh) {
-          const cutoff = new Date(Date.now() - 5 * 60_000);
+          const cutoffIso = new Date(Date.now() - 5 * 60_000).toISOString();
           const [[catRow], waitingTrips] = await Promise.all([
             this.db
               .select({
@@ -1347,11 +1592,11 @@ export class TripService {
                   eq(trips.zoneId, driverRowForOpen.zoneId),
                   eq(trips.categoryId, primaryVeh.categoryId),
                   inArray(trips.status, ["BIDDING_OPEN", "DISPATCHING"]),
-                  sql`${trips.createdAt} >= ${cutoff}`
+                  sql`${trips.createdAt} >= ${cutoffIso}::timestamptz`
                 )
               )
               .orderBy(desc(trips.createdAt))
-              .limit(6)
+              .limit(20)
           ]);
 
           const now = new Date();
@@ -1368,6 +1613,12 @@ export class TripService {
           });
 
           for (const t of waitingTrips) {
+            const alreadyDeclined = await this.redis.sismember(
+              declinedDriversRedisKey(t.id),
+              driverRowForOpen.id
+            );
+            if (alreadyDeclined) continue;
+
             if (liveDrv) {
               const distToPickup = haversineDistanceMeters(
                 { lat: liveDrv.lat, lng: liveDrv.lng },

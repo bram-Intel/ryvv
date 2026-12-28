@@ -44,6 +44,7 @@ export interface FareBreakdown {
 export interface BidValidationResult {
   valid: boolean;
   minAllowedKobo: number;
+  maxAllowedKobo: number;
   recommendedKobo: number;
   reason?: string;
 }
@@ -71,6 +72,10 @@ const BPS_DENOMINATOR = 10_000;
 const MAX_COMMISSION_BPS = 5_000; // Hard safety ceiling: 50%
 const MAX_SURGE_BPS = 30_000; // Hard safety cap: 3.0x surge max
 const DEFAULT_MIN_BID_RATIO_BPS = 7_500; // 75% of recommended fare
+export const DEFAULT_MAX_BID_RATIO_BPS = 25_000; // 2.5x recommended fare
+export const ABSOLUTE_MAX_FARE_KOBO = 25_000_000; // ₦250,000 hard upper ceiling
+export const MIN_TRIP_DISTANCE_METERS = 200; // Minimum 200m between pickup and dropoff
+export const MAX_INTRA_CITY_DISTANCE_METERS = 120_000; // 120km max single intra-city ride
 const DEFAULT_ROUNDING_STEP_KOBO = 5_000; // ₦50 increments
 
 function clampCommissionBps(bps: number): number {
@@ -201,7 +206,8 @@ export function calculateFareEstimate(input: FareEstimateInput): FareBreakdown {
 }
 
 /**
- * Validates an inDrive-style rider bid or driver counter-offer against zone floor rules.
+ * Validates an inDrive-style rider bid or driver counter-offer against zone floor & ceiling rules.
+ * Ceiling = min(₦250,000, max(minAllowedKobo, roundToStep(2.5x recommended))).
  */
 export function validateBidProposal(
   proposedKobo: number,
@@ -212,11 +218,14 @@ export function validateBidProposal(
   const step = rule.roundingStepKobo ?? DEFAULT_ROUNDING_STEP_KOBO;
   const ratioFloor = roundToStep((recommendedKobo * ratioBps) / BPS_DENOMINATOR, step);
   const minAllowedKobo = Math.max(rule.minFareKobo, ratioFloor);
+  const ratioCeiling = roundToStep((recommendedKobo * DEFAULT_MAX_BID_RATIO_BPS) / BPS_DENOMINATOR, step);
+  const maxAllowedKobo = Math.min(ABSOLUTE_MAX_FARE_KOBO, Math.max(minAllowedKobo, ratioCeiling));
 
   if (!Number.isInteger(proposedKobo) || proposedKobo <= 0) {
     return {
       valid: false,
       minAllowedKobo,
+      maxAllowedKobo,
       recommendedKobo,
       reason: "Proposed fare must be a positive integer amount in kobo."
     };
@@ -226,12 +235,23 @@ export function validateBidProposal(
     return {
       valid: false,
       minAllowedKobo,
+      maxAllowedKobo,
       recommendedKobo,
       reason: `Offer is below minimum allowed fare (${formatNgnFromKobo(minAllowedKobo)}).`
     };
   }
 
-  return { valid: true, minAllowedKobo, recommendedKobo };
+  if (proposedKobo > maxAllowedKobo) {
+    return {
+      valid: false,
+      minAllowedKobo,
+      maxAllowedKobo,
+      recommendedKobo,
+      reason: `Offer exceeds maximum allowed fare (${formatNgnFromKobo(maxAllowedKobo)}).`
+    };
+  }
+
+  return { valid: true, minAllowedKobo, maxAllowedKobo, recommendedKobo };
 }
 
 export function formatNgnFromKobo(kobo: number): string {
