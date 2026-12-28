@@ -100,17 +100,21 @@ export function RyvvPullToRefreshScrollView({
     }
   }, [breathAnim, pullAnim, refreshing]);
 
+  const shouldCapturePull = (dy: number, dx: number) => {
+    if (isRefreshingRef.current) return false;
+    return (
+      scrollOffsetY.current <= 2 &&
+      dy > 10 &&
+      Math.abs(dy) > Math.abs(dx) * 1.4
+    );
+  };
+
   const panResponder = useRef(
     PanResponder.create({
-      onMoveShouldSetPanResponder: (_evt, gesture) => {
-        if (isRefreshingRef.current) return false;
-        // Engage only when scrolled at top and clearly pulling downward vertically
-        return (
-          scrollOffsetY.current <= 2 &&
-          gesture.dy > 8 &&
-          Math.abs(gesture.dy) > Math.abs(gesture.dx) * 1.4
-        );
-      },
+      onMoveShouldSetPanResponderCapture: (_evt, gesture) =>
+        shouldCapturePull(gesture.dy, gesture.dx),
+      onMoveShouldSetPanResponder: (_evt, gesture) =>
+        shouldCapturePull(gesture.dy, gesture.dx),
       onPanResponderMove: (_evt, gesture) => {
         if (gesture.dy <= 0) {
           pullAnim.setValue(0);

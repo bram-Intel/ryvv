@@ -207,6 +207,49 @@ export default function DriverKycScreen() {
     }
   };
 
+  const DOC_LABELS: Record<string, string> = {
+    NIN: "National ID (NIN)",
+    DRIVERS_LICENSE: "Driver's License",
+    LASDRI: "LASDRI Card",
+    LASRRA: "LASRRA Card",
+    HACKNEY_PERMIT: "Hackney Permit",
+    ROADWORTHINESS: "Roadworthiness Certificate",
+    COMPREHENSIVE_INSURANCE: "Vehicle Insurance",
+    VEHICLE_INSURANCE: "Vehicle Insurance",
+    VEHICLE_REGISTRATION: "Vehicle Registration"
+  };
+
+  const STATUS_LABELS: Record<string, string> = {
+    APPROVED: "Verified",
+    UNDER_REVIEW: "Under review",
+    PENDING_KYC: "Action needed",
+    PENDING: "Submitted",
+    MISSING: "Required",
+    REJECTED: "Re-upload needed",
+    EXPIRED: "Expired",
+    SUSPENDED: "Suspended"
+  };
+
+  const formatDocLabel = (docType: string) =>
+    DOC_LABELS[docType] ??
+    docType
+      .toLowerCase()
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
+  const formatStatusLabel = (status: string) =>
+    STATUS_LABELS[status] ??
+    status
+      .toLowerCase()
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   const completedCount =
     profile?.kycChecklist.filter((d) => d.status === "APPROVED" || d.status === "PENDING").length ??
     0;
@@ -222,11 +265,11 @@ export default function DriverKycScreen() {
       >
         <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
           <Text style={[styles.eyebrow, { color: theme.text.brandAccent }]}>
-            LAGOS STATE COMPLIANCE
+            DRIVER VERIFICATION
           </Text>
-          <Text style={[styles.title, { color: theme.text.primary }]}>KYC &amp; Vehicle</Text>
+          <Text style={[styles.title, { color: theme.text.primary }]}>Vehicle &amp; Docs</Text>
           <Text style={[styles.sub, { color: theme.text.muted }]}>
-            Mandatory Lagos driver verification (≥1300cc engine &amp; 7 regulatory documents).
+            Add your car details and upload your Lagos compliance documents to start driving.
           </Text>
         </RyvvFadeSlide>
 
@@ -440,7 +483,7 @@ export default function DriverKycScreen() {
                   value={engineCc}
                   onChangeText={setEngineCc}
                   keyboardType="number-pad"
-                  placeholder="Engine CC (≥1300)"
+                  placeholder="Engine size (e.g. 1800)"
                   placeholderTextColor={theme.text.muted}
                   style={[
                     styles.input,
@@ -488,12 +531,11 @@ export default function DriverKycScreen() {
                         : "Primary Vehicle"}
                     </Text>
                     <Text style={[styles.vehMeta, { color: theme.text.muted }]}>
-                      {profile.vehicles[0]?.plateNumber ?? "—"} · {profile.vehicles[0]?.color ?? "—"} ·{" "}
-                      {profile.vehicles[0]?.engineCc ? `${profile.vehicles[0].engineCc}cc` : "Verified"}
+                      {profile.vehicles[0]?.plateNumber ?? "—"} · {profile.vehicles[0]?.color ?? "—"}
                     </Text>
                   </View>
                   <RyvvBadge
-                    label={profile.driver.status}
+                    label={formatStatusLabel(profile.driver.status)}
                     tone={profile.driver.status === "APPROVED" ? "success" : "info"}
                   />
                 </View>
@@ -558,9 +600,9 @@ export default function DriverKycScreen() {
                     >
                       <View style={{ flex: 1, gap: 5 }}>
                         <Text style={[styles.docName, { color: theme.text.primary }]}>
-                          {item.docType.replace(/_/g, " ")}
+                          {formatDocLabel(item.docType)}
                         </Text>
-                        <RyvvBadge label={item.status} tone={tone} />
+                        <RyvvBadge label={formatStatusLabel(item.status)} tone={tone} />
                       </View>
 
                       {isApproved ? (
@@ -585,7 +627,7 @@ export default function DriverKycScreen() {
                               ? "Uploading…"
                               : item.status === "MISSING"
                                 ? "Upload"
-                                : "Replace"}
+                                : "Update"}
                           </Text>
                         </RyvvPressableScale>
                       )}

@@ -139,6 +139,13 @@ export default function DriverDispatchScreen() {
     }, [loadDriverState])
   );
 
+  // Auto-dismiss transient cockpit banners cleanly after 3.5 seconds
+  useEffect(() => {
+    if (!banner) return;
+    const timer = setTimeout(() => setBanner(null), 3500);
+    return () => clearTimeout(timer);
+  }, [banner]);
+
   // Adaptive battery-aware GPS cadence: High 4s during active trips, Balanced 10s when waiting
   useEffect(() => {
     if (!isOnline) return;
@@ -234,10 +241,6 @@ export default function DriverDispatchScreen() {
 
       await api.setDriverAvailability(true, coords);
       setIsOnline(true);
-      setBanner({
-        kind: "info",
-        text: "You are ONLINE. Listening for nearby Lagos trip requests."
-      });
     } catch (err) {
       await stopDriverBackgroundTracking();
       setIsOnline(false);
@@ -488,37 +491,15 @@ export default function DriverDispatchScreen() {
             )}
             <View>
               <Text style={[styles.hudTitle, { color: theme.text.primary }]}>
-                {isOnline ? "Online · Lagos" : "Offline"}
+                {isOnline ? "Online" : "Offline"}
               </Text>
               <Text style={[styles.hudSub, { color: theme.text.muted }]}>
-                {activeTrip
-                  ? "GPS High (4s)"
-                  : isOnline
-                    ? "GPS Smart (10s)"
-                    : "RYVV Driver"}
+                {activeTrip ? "Trip in progress" : "Lagos"}
               </Text>
             </View>
           </View>
 
           <View style={styles.hudRight}>
-            {profile ? (
-              <View
-                style={[
-                  styles.ratingPill,
-                  {
-                    backgroundColor: isDark
-                      ? "rgba(10, 18, 36, 0.92)"
-                      : "rgba(255, 255, 255, 0.95)",
-                    borderColor: theme.border.subtle
-                  }
-                ]}
-              >
-                <Text style={[styles.ratingText, { color: theme.text.primary }]}>
-                  ★ {Number(profile.driver.ratingAvg ?? 5).toFixed(2)}
-                </Text>
-              </View>
-            ) : null}
-
             <RyvvPressableScale
               scaleTo={0.9}
               onPress={() => void loadDriverState()}
@@ -606,7 +587,7 @@ export default function DriverDispatchScreen() {
                     Complete Lagos Vehicle &amp; KYC
                   </Text>
                   <Text style={[styles.gateBody, { color: theme.text.muted }]}>
-                    Register your vehicle (≥1300cc) and upload your 7 Lagos documents to go online.
+                    Add your vehicle details and upload your Lagos driver documents to get verified.
                   </Text>
                 </View>
               </View>
@@ -974,12 +955,12 @@ export default function DriverDispatchScreen() {
                         ) : null}
                       </View>
                       <Text style={[styles.idleHeading, { color: theme.text.primary }]}>
-                        {isOnline ? "Scanning Lagos for rides" : "Ready to drive in Lagos?"}
+                        {isOnline ? "You're online" : "Ready to drive?"}
                       </Text>
                       <Text style={[styles.idleSub, { color: theme.text.muted }]}>
                         {isOnline
-                          ? "Keep RYVV running — incoming offers alert you with haptics instantly."
-                          : "Go online to receive live bidding & fixed fare requests nearby."}
+                          ? "You'll get an instant alert as soon as a nearby rider requests a trip."
+                          : "Go online to receive nearby ride requests in Lagos."}
                       </Text>
                     </View>
                   </View>
