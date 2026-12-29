@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
   AlertTriangle,
+  Bell,
   Car,
   CheckCircle2,
   Download,
@@ -18,6 +19,8 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Tag,
+  UserCog,
   Users,
   X
 } from "lucide-react";
@@ -43,6 +46,7 @@ import {
   runExpiredDocSweep,
   toggleZonePricingMode,
   updateCategoryCommission,
+  updateCategoryPricingMode,
   updateDriverLoyaltyCommission,
   updateDriverStatus,
   updateZoneBookingFee,
@@ -55,9 +59,10 @@ import {
   type OpsOverviewResponse,
   type SystemHealth
 } from "@/lib/admin-api";
+import { PromoCodesPanel, PushBroadcastsPanel, UsersManagementPanel } from "./GrowthPanels";
 import { ThemeToggle } from "./ThemeToggle";
 
-type NavTab = "overview" | "live" | "zones" | "drivers";
+type NavTab = "overview" | "live" | "zones" | "drivers" | "users" | "promos" | "broadcasts";
 
 interface PendingConfirmation {
   title: string;
@@ -187,12 +192,14 @@ export function OpsDashboard({
   const handlePricingToggle = (zone: AdminZone, nextMode: PricingMode) => {
     if (zone.pricingMode === nextMode) return;
     const labelFor = (m: PricingMode) =>
-      m === "BIDDING" ? "inDrive Bidding" : m === "FIXED" ? "Fixed Fare" : "Hybrid";
+      m === "BIDDING" ? "Fair Bidding" : m === "FIXED" ? "Fixed Fare" : "Hybrid";
 
     requestConfirmation({
       title: `Switch ${zone.name} pricing model?`,
       description:
-        "Changing a city's pricing model immediately affects how riders request rides and how drivers receive offers.",
+        nextMode === "HYBRID"
+          ? "Hybrid lets you set Fair Bidding or Fixed Fare independently per ride tier (e.g. RYVV Go on Fair Bidding, Comfort & Executive on Fixed Fare)."
+          : "Changing a city's pricing model immediately affects how riders request rides and how drivers receive offers.",
       changes: [
         { label: "Pricing Mode", before: labelFor(zone.pricingMode), after: labelFor(nextMode) }
       ],
@@ -208,7 +215,53 @@ export function OpsDashboard({
           setZones((prev) =>
             prev.map((z) => (z.id === zone.id ? { ...z, pricingMode: nextMode } : z))
           );
-          showToast("ok", `${zone.name} switched live to ${nextMode} mode (audit logged).`);
+          showToast("ok", `${zone.name} switched live to ${labelFor(nextMode)} (audit logged).`);
+        } catch (err) {
+          showToast("err", (err as Error).message);
+        } finally {
+          setBusyKey(null);
+        }
+      }
+    });
+  };
+
+  const handleCategoryHybridMode = (
+    zone: AdminZone,
+    cat: AdminVehicleCategory,
+    nextOverride: "BIDDING" | "FIXED"
+  ) => {
+    const currentEffective: "BIDDING" | "FIXED" =
+      cat.pricingModeOverride ?? (cat.code.toUpperCase() === "ECONOMY" ? "BIDDING" : "FIXED");
+    if (currentEffective === nextOverride) return;
+
+    requestConfirmation({
+      title: `Switch ${cat.name} to ${nextOverride === "BIDDING" ? "Fair Bidding" : "Fixed Fare"}?`,
+      description: `Applies specifically to ${cat.name} while ${zone.name} is operating in Hybrid mode.`,
+      changes: [
+        {
+          label: `${cat.name} Mode`,
+          before: currentEffective === "BIDDING" ? "Fair Bidding" : "Fixed Fare",
+          after: nextOverride === "BIDDING" ? "Fair Bidding" : "Fixed Fare"
+        }
+      ],
+      impactNotice: "Takes effect immediately on all new ride estimates and bookings.",
+      confirmLabel: `Set ${cat.name} to ${nextOverride === "BIDDING" ? "Fair Bidding" : "Fixed Fare"}`,
+      tone: "primary",
+      onConfirm: async (reason) => {
+        setBusyKey(`catmode:${cat.id}`);
+        try {
+          await updateCategoryPricingMode(
+            session.accessToken,
+            zone.id,
+            cat.id,
+            nextOverride,
+            reason || undefined
+          );
+          await loadAll();
+          showToast(
+            "ok",
+            `${cat.name} set to ${nextOverride === "BIDDING" ? "Fair Bidding" : "Fixed Fare"}.`
+          );
         } catch (err) {
           showToast("err", (err as Error).message);
         } finally {
@@ -604,17 +657,20 @@ export function OpsDashboard({
             </div>
           </div>
 
-          {/* 4-Way Segmented Command Navigation */}
+          {/* Modular Segmented Command Navigation */}
           <nav
             aria-label="Admin sections"
-            className="flex items-center gap-1 rounded-2xl border border-line-subtle bg-canvas p-1"
+            className="flex flex-wrap items-center gap-1 rounded-2xl border border-line-subtle bg-canvas p-1"
           >
             {(
               [
                 { id: "overview", label: "Overview", icon: Activity },
-                { id: "live", label: "Live Trips & SOS", icon: Radio, badge: openSosCount },
-                { id: "zones", label: "Zones & Pricing", icon: SlidersHorizontal },
-                { id: "drivers", label: "Driver KYC", icon: Users }
+                { id: "live", label: "Live & SOS", icon: Radio, badge: openSosCount },
+                { id: "zones", label: "Pricing", icon: SlidersHorizontal },
+                { id: "drivers", label: "Driver KYC", icon: Users },
+                { id: "users", label: "Users", icon: UserCog },
+                { id: "promos", label: "Promos", icon: Tag },
+                { id: "broadcasts", label: "Push", icon: Bell }
               ] as const
             ).map((item) => {
               const Icon = item.icon;
@@ -1089,7 +1145,7 @@ export function OpsDashboard({
                           }`}
                         >
                           {mode === "BIDDING"
-                            ? "inDrive Bidding"
+                            ? "Fair Bidding"
                             : mode === "FIXED"
                               ? "Fixed Fare"
                               : "Hybrid"}
@@ -1098,6 +1154,14 @@ export function OpsDashboard({
                     })}
                   </div>
                 </div>
+
+                <p className="rounded-xl border border-line-subtle bg-canvas/70 px-3.5 py-2 text-xs text-ink-secondary">
+                  {zone.pricingMode === "BIDDING"
+                    ? "Fair Bidding active across all tiers: riders set an offer above the minimum fair floor and nearby drivers accept or counter-offer."
+                    : zone.pricingMode === "FIXED"
+                      ? "Fixed Fare active across all tiers: riders book instantly at the upfront fare and the first nearby driver to accept claims the trip."
+                      : "Hybrid active: configure Fair Bidding or Fixed Fare independently on each ride tier below (e.g. RYVV Go on Fair Bidding, Comfort & Executive on Fixed Fare)."}
+                </p>
 
                 {/* Transparent Digital Booking Fee Row */}
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line-subtle bg-canvas px-4 py-3">
@@ -1167,6 +1231,31 @@ export function OpsDashboard({
                               ? ` · Promo: ${formatCommissionPercent(cat.promoCommissionBps)} (${cat.promoLabel ?? "Promo"})`
                               : ""}
                           </p>
+                          {zone.pricingMode === "HYBRID" ? (
+                            <div className="flex items-center gap-1 rounded-xl border border-line-subtle bg-surface p-1 pt-1">
+                              {(["BIDDING", "FIXED"] as const).map((tierMode) => {
+                                const effectiveMode =
+                                  cat.pricingModeOverride ??
+                                  (cat.code.toUpperCase() === "ECONOMY" ? "BIDDING" : "FIXED");
+                                const isActive = effectiveMode === tierMode;
+                                return (
+                                  <button
+                                    key={tierMode}
+                                    type="button"
+                                    disabled={busyKey === `catmode:${cat.id}`}
+                                    onClick={() => handleCategoryHybridMode(zone, cat, tierMode)}
+                                    className={`flex-1 rounded-lg py-1.5 text-[11px] font-bold transition-colors ${
+                                      isActive
+                                        ? "bg-tint text-ink-accent ring-1 ring-line-brand"
+                                        : "text-ink-muted hover:text-ink-primary"
+                                    }`}
+                                  >
+                                    {tierMode === "BIDDING" ? "Fair Bidding" : "Fixed Fare"}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : null}
                         </div>
 
                         <button
@@ -1334,6 +1423,17 @@ export function OpsDashboard({
               </table>
             </div>
           </section>
+        ) : null}
+        {tab === "users" ? (
+          <UsersManagementPanel session={session} showToast={showToast} />
+        ) : null}
+
+        {tab === "promos" ? (
+          <PromoCodesPanel session={session} showToast={showToast} />
+        ) : null}
+
+        {tab === "broadcasts" ? (
+          <PushBroadcastsPanel session={session} showToast={showToast} />
         ) : null}
       </main>
 

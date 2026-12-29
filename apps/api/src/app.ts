@@ -6,6 +6,7 @@ import { createDbConnection, sql, type DbConnection } from "@ryvv/db";
 import { PRICING_MODES, SERVICE_TYPES } from "@ryvv/shared";
 import { loadEnv, type AppEnv } from "./config/env.js";
 import { createRedisService, type RedisService } from "./lib/redis.js";
+import { registerAdminGrowthRoutes } from "./modules/admin/admin-growth-routes.js";
 import { registerDriverRoutes } from "./modules/drivers/driver-routes.js";
 import { R2StorageService } from "./modules/drivers/storage-service.js";
 import { GeoMatchingService } from "./modules/geo/geo-service.js";
@@ -128,6 +129,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       db: dbConn.db,
       ledgerService,
       paymentGateway,
+      guards
+    });
+
+    registerAdminGrowthRoutes(app, {
+      db: dbConn.db,
+      env,
+      pushService,
       guards
     });
 

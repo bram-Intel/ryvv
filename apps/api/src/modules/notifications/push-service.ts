@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { devicePushTokens, eq, type RyvvDatabase } from "@ryvv/db";
+import { devicePushTokens, eq, inArray, type RyvvDatabase } from "@ryvv/db";
 import type { UserRole } from "@ryvv/shared";
 import type { AppEnv } from "../../config/env.js";
 
@@ -63,6 +63,99 @@ export class PushNotificationService {
       });
 
     return { registered: true, provider };
+  }
+
+  isFcmConfigured(): boolean {
+    return Boolean(
+      this.env.FIREBASE_PROJECT_ID &&
+        this.env.FIREBASE_CLIENT_EMAIL &&
+        this.env.FIREBASE_PRIVATE_KEY
+    );
+  }
+
+  async sendToUsers(
+    userIds: string[],
+    msg: PushMessageInput
+  ): Promise<{ sent: number; failed: number }> {
+    if (this.env.NODE_ENV === "test" || userIds.length === 0) {
+      return { sent: 0, failed: 0 };
+    }
+
+    const tokens = await this.db
+      .select()
+      .from(devicePushTokens)
+      .where(inArray(devicePushTokens.userId, userIds));
+
+    if (tokens.length === 0) {
+      return { sent: 0, failed: 0 };
+    }
+
+    let sent = 0;
+    let failed = 0;
+
+    const expoTokens = tokens.filter((t) => t.provider === "expo");
+    const fcmTokens = tokens.filter((t) => t.provider === "fcm");
+
+    if (expoTokens.length > 0) {
+      try {
+        const res = await fetch("https://exp.host/--/api/v2/push/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify(
+            expoTokens.map((t) => ({
+              to: t.token,
+              sound: "default",
+              title: msg.title,
+              body: msg.body,
+              data: msg.data ?? {}
+            }))
+          )
+        });
+        if (res.ok) sent += expoTokens.length;
+        else failed += expoTokens.length;
+      } catch {
+        failed += expoTokens.length;
+      }
+    }
+
+    if (fcmTokens.length > 0 && this.isFcmConfigured()) {
+      const accessToken = await this.getFcmAccessToken().catch(() => null);
+      if (!accessToken) {
+        failed += fcmTokens.length;
+      } else {
+        const endpoint = `https://fcm.googleapis.com/v1/projects/${this.env.FIREBASE_PROJECT_ID}/messages:send`;
+        for (const row of fcmTokens) {
+          const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              message: {
+                token: row.token,
+                notification: { title: msg.title, body: msg.body },
+                data: msg.data ?? {},
+                android: { priority: "HIGH" }
+              }
+            })
+          }).catch(() => null);
+
+          if (res?.ok) {
+            sent++;
+          } else {
+            failed++;
+            if (res && (res.status === 404 || res.status === 410)) {
+              await this.unregisterToken(row.token).catch(() => undefined);
+            }
+          }
+        }
+      }
+    } else if (fcmTokens.length > 0) {
+      failed += fcmTokens.length;
+    }
+
+    return { sent, failed };
   }
 
   async unregisterToken(token: string): Promise<void> {

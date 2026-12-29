@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
+  Animated,
   Image,
   KeyboardAvoidingView,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
-  View
+  View,
+  type StyleProp,
+  type ViewStyle
 } from "react-native";
 import { Lock, Send, Star, X } from "lucide-react-native";
 import {
@@ -45,6 +49,84 @@ const STAR_CAPTIONS: Record<number, string> = {
   4: "Great experience",
   5: "Outstanding trip!"
 };
+
+/**
+ * Interactive swipe-down-to-dismiss bottom sheet container for all RYVV modals.
+ * Dragging the top handle/header downward follows the finger at 60fps and dismisses smoothly.
+ */
+function RyvvSwipeDownSheet({
+  visible,
+  onClose,
+  style,
+  handleColor,
+  children
+}: {
+  visible: boolean;
+  onClose: () => void;
+  style?: StyleProp<ViewStyle>;
+  handleColor: string;
+  children: ReactNode;
+}) {
+  const translateY = useRef(new Animated.Value(0)).current;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (visible) {
+      translateY.setValue(0);
+    }
+  }, [translateY, visible]);
+
+  const panResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_e, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.2,
+      onPanResponderMove: (_e, g) => {
+        if (g.dy > 0) {
+          translateY.setValue(g.dy);
+        }
+      },
+      onPanResponderRelease: (_e, g) => {
+        if (g.dy > 90 || g.vy > 0.7) {
+          Animated.timing(translateY, {
+            toValue: 480,
+            duration: 180,
+            useNativeDriver: true
+          }).start(() => {
+            translateY.setValue(0);
+            onCloseRef.current();
+          });
+        } else {
+          Animated.spring(translateY, {
+            toValue: 0,
+            tension: 160,
+            friction: 16,
+            useNativeDriver: true
+          }).start();
+        }
+      },
+      onPanResponderTerminate: () => {
+        Animated.spring(translateY, {
+          toValue: 0,
+          tension: 160,
+          friction: 16,
+          useNativeDriver: true
+        }).start();
+      }
+    })
+  ).current;
+
+  return (
+    <Animated.View style={[style, { transform: [{ translateY }] }]}>
+      <View {...panResponder.panHandlers} style={styles.dragZone}>
+        <View style={styles.handleRow}>
+          <View style={[styles.handle, { backgroundColor: handleColor }]} />
+        </View>
+      </View>
+      {children}
+    </Animated.View>
+  );
+}
 
 /**
  * Real-Time Private In-Trip Chat Modal (shared between Rider & Driver apps).
@@ -126,16 +208,17 @@ export function RyvvTripChatModal({
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={styles.backdrop}
       >
-        <View
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <RyvvSwipeDownSheet
+          visible={visible}
+          onClose={onClose}
+          handleColor={theme.border.strong}
           style={[
             styles.chatSheet,
             { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
           ]}
         >
-          {/* Sleek Handle + Counterparty Identity Header */}
-          <View style={styles.handleRow}>
-            <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
-          </View>
+          {/* Counterparty Identity Header */}
           <View style={[styles.sheetHeader, { borderBottomColor: theme.border.subtle }]}>
             <View style={styles.chatHeaderIdentity}>
               {counterpartyAvatarUrl ? (
@@ -298,7 +381,7 @@ export function RyvvTripChatModal({
               </RyvvPressableScale>
             </View>
           </View>
-        </View>
+        </RyvvSwipeDownSheet>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -362,10 +445,13 @@ export function RyvvTripRatingModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onDone}>
       <View style={styles.backdrop}>
-        <View style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}>
-          <View style={styles.handleRow}>
-            <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
-          </View>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onDone} />
+        <RyvvSwipeDownSheet
+          visible={visible}
+          onClose={onDone}
+          handleColor={theme.border.strong}
+          style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}
+        >
           <View style={styles.ratingHead}>
             <View style={styles.ratingIdentityRow}>
               {subjectAvatarUrl ? (
@@ -472,7 +558,7 @@ export function RyvvTripRatingModal({
             onPress={() => void handleSubmit()}
           />
           <RyvvButton label="Skip for now" variant="ghost" onPress={onDone} />
-        </View>
+        </RyvvSwipeDownSheet>
       </View>
     </Modal>
   );
@@ -531,11 +617,13 @@ export function RyvvTripReceiptModal({
   return (
     <Modal visible={Boolean(trip)} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}>
-          <View style={styles.handleRow}>
-            <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
-          </View>
-
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <RyvvSwipeDownSheet
+          visible={Boolean(trip)}
+          onClose={onClose}
+          handleColor={theme.border.strong}
+          style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}
+        >
           <View style={styles.ratingHead}>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 }}>
@@ -677,7 +765,7 @@ export function RyvvTripReceiptModal({
           ) : (
             <RyvvButton label="Done" onPress={onClose} />
           )}
-        </View>
+        </RyvvSwipeDownSheet>
       </View>
     </Modal>
   );
@@ -711,10 +799,13 @@ export function RyvvCancelReasonModal({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}>
-          <View style={styles.handleRow}>
-            <View style={[styles.handle, { backgroundColor: theme.border.strong }]} />
-          </View>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <RyvvSwipeDownSheet
+          visible={visible}
+          onClose={onClose}
+          handleColor={theme.border.strong}
+          style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}
+        >
           <View style={styles.ratingHead}>
             <View>
               <Text style={[styles.eyebrow, { color: theme.semantic.dangerText }]}>
@@ -768,7 +859,7 @@ export function RyvvCancelReasonModal({
             onPress={() => onSelectReason(selected)}
           />
           <RyvvButton label="Keep my ride" variant="ghost" onPress={onClose} />
-        </View>
+        </RyvvSwipeDownSheet>
       </View>
     </Modal>
   );
@@ -779,6 +870,10 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "rgba(4, 8, 20, 0.62)",
     justifyContent: "flex-end"
+  },
+  dragZone: {
+    paddingTop: 2,
+    paddingBottom: 6
   },
   handleRow: { alignItems: "center", paddingTop: 10, paddingBottom: 4 },
   handle: { width: 42, height: 4, borderRadius: 2 },

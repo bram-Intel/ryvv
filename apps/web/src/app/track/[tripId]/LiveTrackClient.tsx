@@ -296,16 +296,25 @@ export function LiveTrackClient({ tripId }: { tripId: string }) {
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
             <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            Connecting to Live Server
+            Status Unavailable
           </span>
         </div>
 
         <p className="mt-4 text-sm leading-relaxed text-ink-secondary">
-          {data.reason} Once the RYVV Lagos production API server is live at{" "}
-          <code className="rounded bg-surface px-1.5 py-0.5 font-mono text-xs">api.ryvv.net</code>,
-          this page automatically streams real-time GPS coordinates, route progress, driver photo,
-          and vehicle plate details every 8 seconds.
+          Live trip location is temporarily unavailable or this shared link has already ended. If
+          the rider is currently on a trip, tap refresh below or contact them directly.
         </p>
+
+        <div className="mt-4">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-full border border-line-strong bg-surface px-4 text-xs font-semibold text-ink-primary transition-colors hover:border-line-brand"
+          >
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Refresh live status</span>
+          </button>
+        </div>
 
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-card border border-red-500/25 bg-red-500/10 p-4">
           <div>

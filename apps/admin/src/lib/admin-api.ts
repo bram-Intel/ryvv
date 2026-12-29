@@ -31,6 +31,7 @@ export interface AdminVehicleCategory {
   id: string;
   code: string;
   name: string;
+  pricingModeOverride?: "FIXED" | "BIDDING" | null;
   baseFareKobo: number;
   perKmKobo: number;
   perMinuteKobo: number;
@@ -385,6 +386,187 @@ export async function reviewDriverDocument(
     })
   });
   return parseJson<{ document: { id: string; status: string } }>(res);
+}
+
+export interface AdminUserRow {
+  id: string;
+  fullName: string | null;
+  email: string | null;
+  phoneE164: string | null;
+  role: UserRole;
+  isActive: boolean;
+  verified: boolean;
+  ridesCount: number;
+  pushDevicesCount: number;
+  createdAt: string;
+}
+
+export interface AdminPromoRow {
+  id: string;
+  code: string;
+  description: string | null;
+  discountType: "PERCENT" | "FIXED_KOBO";
+  discountValue: number;
+  maxDiscountKobo: number | null;
+  maxUses: number | null;
+  usedCount: number;
+  audience: "ALL" | "NEW_RIDERS";
+  expiresAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface AdminBroadcastRow {
+  id: string;
+  title: string;
+  body: string;
+  channels: string[];
+  audience: string;
+  targetCount: number;
+  pushSent: number;
+  pushFailed: number;
+  emailSent: number;
+  emailFailed: number;
+  createdAt: string;
+}
+
+export interface AdminBroadcastsResponse {
+  campaigns: AdminBroadcastRow[];
+  stats: {
+    totalPushDevices: number;
+    riderDevices: number;
+    driverDevices: number;
+    fcmConfigured: boolean;
+    emailConfigured: boolean;
+  };
+}
+
+export async function updateCategoryPricingMode(
+  token: string,
+  zoneId: string,
+  categoryId: string,
+  pricingModeOverride: "FIXED" | "BIDDING" | null,
+  reason?: string
+) {
+  const res = await fetch(
+    `/api/v1/admin/zones/${zoneId}/categories/${categoryId}/pricing-mode`,
+    {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ pricingModeOverride, ...(reason ? { reason } : {}) })
+    }
+  );
+  return parseJson<{ category: AdminVehicleCategory }>(res);
+}
+
+export async function fetchAdminUsers(
+  token: string,
+  params?: { role?: string; q?: string }
+): Promise<{ users: AdminUserRow[] }> {
+  const sp = new URLSearchParams();
+  if (params?.role && params.role !== "ALL") sp.set("role", params.role);
+  if (params?.q?.trim()) sp.set("q", params.q.trim());
+  const qs = sp.toString();
+  const res = await fetch(`/api/v1/admin/users${qs ? `?${qs}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<{ users: AdminUserRow[] }>(res);
+}
+
+export async function updateAdminUser(
+  token: string,
+  userId: string,
+  payload: { isActive?: boolean; role?: UserRole; reason?: string }
+) {
+  const res = await fetch(`/api/v1/admin/users/${userId}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<{ user: AdminUserRow }>(res);
+}
+
+export async function fetchPromos(token: string): Promise<{ promos: AdminPromoRow[] }> {
+  const res = await fetch("/api/v1/admin/promos", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<{ promos: AdminPromoRow[] }>(res);
+}
+
+export async function createPromo(
+  token: string,
+  payload: {
+    code: string;
+    description?: string;
+    discountType: "PERCENT" | "FIXED_KOBO";
+    discountValue: number;
+    maxUses?: number | null;
+    audience?: "ALL" | "NEW_RIDERS";
+    expiresAtIso?: string | null;
+  }
+) {
+  const res = await fetch("/api/v1/admin/promos", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<{ promo: AdminPromoRow }>(res);
+}
+
+export async function togglePromo(token: string, id: string, isActive: boolean) {
+  const res = await fetch(`/api/v1/admin/promos/${id}`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ isActive })
+  });
+  return parseJson<{ promo: AdminPromoRow }>(res);
+}
+
+export async function deletePromo(token: string, id: string) {
+  const res = await fetch(`/api/v1/admin/promos/${id}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<{ deleted: boolean }>(res);
+}
+
+export async function fetchBroadcasts(token: string): Promise<AdminBroadcastsResponse> {
+  const res = await fetch("/api/v1/admin/broadcasts", {
+    headers: { Authorization: `Bearer ${token}` }
+  });
+  return parseJson<AdminBroadcastsResponse>(res);
+}
+
+export async function sendBroadcast(
+  token: string,
+  payload: {
+    title: string;
+    body: string;
+    channels: Array<"PUSH" | "EMAIL">;
+    audience: "ALL" | "RIDERS" | "DRIVERS" | "APPROVED_DRIVERS";
+  }
+) {
+  const res = await fetch("/api/v1/admin/broadcasts", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify(payload)
+  });
+  return parseJson<{ campaign: AdminBroadcastRow }>(res);
 }
 
 export async function downloadDriverRegistryCsv(token: string, zoneId?: string): Promise<void> {

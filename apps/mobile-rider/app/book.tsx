@@ -863,7 +863,9 @@ export default function RiderMapBookingScreen() {
                       ) : null}
                       {driverEtaSeconds ? (
                         <Text style={[styles.etaText, { color: theme.text.brandAccent }]}>
-                          ~{Math.max(1, Math.round(driverEtaSeconds / 60))} min ETA
+                          {activeTrip.status === "IN_PROGRESS"
+                            ? `Arriving in ~${Math.max(1, Math.round(driverEtaSeconds / 60))} min`
+                            : `~${Math.max(1, Math.round(driverEtaSeconds / 60))} min away`}
                         </Text>
                       ) : null}
                     </View>

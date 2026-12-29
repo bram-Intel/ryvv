@@ -90,11 +90,14 @@ function buildPricingRule(
 
 function resolveEffectivePricingMode(
   zoneMode: "FIXED" | "BIDDING" | "HYBRID",
-  categoryOverride: ResolvedTripPricingMode | null
+  categoryOverride: ResolvedTripPricingMode | null,
+  categoryCode?: string
 ): ResolvedTripPricingMode {
-  if (categoryOverride) return categoryOverride;
   if (zoneMode === "BIDDING") return "BIDDING";
-  return "FIXED";
+  if (zoneMode === "FIXED") return "FIXED";
+  // HYBRID: per-tier override (smart default: RYVV Go uses Fair Bidding, Comfort/Executive use Fixed Fare)
+  if (categoryOverride) return categoryOverride;
+  return categoryCode?.toUpperCase() === "ECONOMY" ? "BIDDING" : "FIXED";
 }
 
 export class TripService {
@@ -315,7 +318,8 @@ export class TripService {
         const breakdown = calculateFareEstimate({ distanceMeters, durationSeconds, rule });
         const effectivePricingMode = resolveEffectivePricingMode(
           zone.pricingMode,
-          cat.pricingModeOverride
+          cat.pricingModeOverride,
+          cat.code
         );
         const bidBounds = validateBidProposal(breakdown.totalFareKobo, breakdown.totalFareKobo, rule);
 
@@ -389,7 +393,8 @@ export class TripService {
 
     const effectivePricingMode = resolveEffectivePricingMode(
       zone.pricingMode,
-      category.pricingModeOverride
+      category.pricingModeOverride,
+      category.code
     );
     const { distanceMeters, durationSeconds } = route;
     const rule = buildPricingRule(category, zone);

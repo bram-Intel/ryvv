@@ -443,4 +443,73 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
       });
     }
   );
+
+  /**
+   * PATCH /v1/admin/zones/:zoneId/categories/:categoryId/pricing-mode
+   * Per-category Fair Bidding vs Fixed Fare override used when zone pricingMode is HYBRID.
+   */
+  app.patch(
+    "/v1/admin/zones/:zoneId/categories/:categoryId/pricing-mode",
+    { preHandler: [guards.requireRoles("ADMIN", "OPS")] },
+    async (request, reply) => {
+      const params = z
+        .object({ zoneId: z.string().uuid(), categoryId: z.string().uuid() })
+        .safeParse(request.params);
+      const body = z
+        .object({
+          pricingModeOverride: z.enum(["FIXED", "BIDDING"]).nullable(),
+          reason: z.string().trim().max(240).optional()
+        })
+        .safeParse(request.body);
+
+      if (!params.success || !body.success) {
+        return reply.code(400).send({
+          error: { code: "VALIDATION_ERROR", message: "Invalid category pricing mode payload." }
+        });
+      }
+
+      const [existing] = await db
+        .select()
+        .from(vehicleCategories)
+        .where(
+          and(
+            eq(vehicleCategories.id, params.data.categoryId),
+            eq(vehicleCategories.zoneId, params.data.zoneId)
+          )
+        )
+        .limit(1);
+
+      if (!existing) {
+        return reply.code(404).send({
+          error: { code: "CATEGORY_NOT_FOUND", message: "Vehicle category not found in this zone." }
+        });
+      }
+
+      const [updated] = await db
+        .update(vehicleCategories)
+        .set({
+          pricingModeOverride: body.data.pricingModeOverride,
+          updatedAt: new Date()
+        })
+        .where(eq(vehicleCategories.id, existing.id))
+        .returning();
+
+      await recordAuditLog(db, {
+        actorUserId: request.authUser!.sub,
+        actorRole: request.authUser!.role,
+        action: "CATEGORY_PRICING_MODE_UPDATED",
+        resourceType: "vehicle_category",
+        resourceId: existing.id,
+        beforeState: { pricingModeOverride: existing.pricingModeOverride },
+        afterState: {
+          pricingModeOverride: updated!.pricingModeOverride,
+          ...(body.data.reason ? { reason: body.data.reason } : {})
+        },
+        ipAddress: request.ip ?? null,
+        userAgent: request.headers["user-agent"] ?? null
+      });
+
+      return reply.code(200).send({ category: updated });
+    }
+  );
 }

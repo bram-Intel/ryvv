@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import {
   Alert,
   AppState,
+  Keyboard,
   Linking,
   Platform,
   Pressable,
@@ -100,7 +101,9 @@ export default function DriverDispatchScreen() {
   const [chatOpen, setChatOpen] = useState(false);
   const [pickupPinInput, setPickupPinInput] = useState("");
   const [breakdownExpanded, setBreakdownExpanded] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const pinInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const sheetScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [sheetHeight, setSheetHeight] = useState(290);
   const [busy, setBusy] = useState(false);
   const [banner, setBanner] = useState<{ kind: "info" | "err"; text: string } | null>(null);
@@ -175,6 +178,24 @@ export default function DriverDispatchScreen() {
     const timer = setTimeout(() => setBanner(null), 3500);
     return () => clearTimeout(timer);
   }, [banner]);
+
+  // Lift the bottom sheet cleanly above Android/iOS soft keyboards so PIN boxes are never hidden!
+  useEffect(() => {
+    const showEvent = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvent = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const showSub = Keyboard.addListener(showEvent, (e) => {
+      const h = e.endCoordinates?.height ?? 0;
+      setKeyboardHeight(h);
+      setTimeout(() => sheetScrollRef.current?.scrollToEnd({ animated: true }), 90);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => {
+      setKeyboardHeight(0);
+    });
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   // Center Driver map on real live GPS AND keep Redis geo-presence alive while Online
   useEffect(() => {
@@ -656,7 +677,7 @@ export default function DriverDispatchScreen() {
         </View>
       </SafeAreaView>
 
-      {/* Floating Sculpted Bottom Driver Cockpit Sheet */}
+      {/* Floating Sculpted Bottom Driver Cockpit Sheet (lifts cleanly above soft keyboard!) */}
       <RyvvSheetEntrance
         delay={110}
         onLayout={handleSheetLayout}
@@ -664,7 +685,9 @@ export default function DriverDispatchScreen() {
           styles.sheet,
           {
             backgroundColor: theme.bg.surfaceElevated,
-            borderColor: theme.border.subtle
+            borderColor: theme.border.subtle,
+            bottom: keyboardHeight > 0 ? Math.max(0, keyboardHeight - 54) : 0,
+            maxHeight: keyboardHeight > 0 ? "58%" : "64%"
           }
         ]}
       >
@@ -673,6 +696,7 @@ export default function DriverDispatchScreen() {
         </View>
 
         <ScrollView
+          ref={sheetScrollRef}
           contentContainerStyle={styles.sheetScroll}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -928,6 +952,9 @@ export default function DriverDispatchScreen() {
                     <TextInput
                       ref={pinInputRef}
                       value={pickupPinInput}
+                      onFocus={() =>
+                        setTimeout(() => sheetScrollRef.current?.scrollToEnd({ animated: true }), 120)
+                      }
                       onChangeText={(t) => setPickupPinInput(t.replace(/\D/g, "").slice(0, 4))}
                       keyboardType="number-pad"
                       maxLength={4}
@@ -1088,25 +1115,25 @@ export default function DriverDispatchScreen() {
                       />
                       <View style={[styles.reqDotDrop, { backgroundColor: theme.text.primary }]} />
                     </View>
-                    <View style={{ flex: 1, gap: 9 }}>
+                    <View style={{ flex: 1, gap: 10 }}>
                       <View>
                         <Text style={[styles.reqRouteMicro, { color: theme.text.muted }]}>
                           PICKUP
                         </Text>
                         <Text
-                          style={[styles.reqAddr, { color: theme.text.primary }]}
-                          numberOfLines={1}
+                          style={[styles.reqAddr, { color: theme.text.secondary }]}
+                          numberOfLines={2}
                         >
                           {req.pickupAddress}
                         </Text>
                       </View>
                       <View>
-                        <Text style={[styles.reqRouteMicro, { color: theme.text.muted }]}>
+                        <Text style={[styles.reqRouteMicro, { color: theme.brand.velocitySky }]}>
                           DESTINATION
                         </Text>
                         <Text
                           style={[styles.reqDrop, { color: theme.text.primary }]}
-                          numberOfLines={1}
+                          numberOfLines={2}
                         >
                           {req.dropoffAddress}
                         </Text>
@@ -1539,8 +1566,8 @@ const styles = StyleSheet.create({
   reqDotConnector: { width: 2, flex: 1, minHeight: 20, marginVertical: 3 },
   reqDotDrop: { width: 9, height: 9, borderRadius: 2 },
   reqRouteMicro: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.9 },
-  reqAddr: { fontSize: 14, fontWeight: "800", marginTop: 1 },
-  reqDrop: { fontSize: 14, fontWeight: "700", marginTop: 1 },
+  reqAddr: { fontSize: 13.5, fontWeight: "700", marginTop: 2, lineHeight: 18.5 },
+  reqDrop: { fontSize: 15.5, fontWeight: "800", marginTop: 2, lineHeight: 20.5 },
   counterCaption: { fontSize: 10, fontWeight: "800", letterSpacing: 1, textAlign: "center" },
   reqPrimaryRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   reqDeclineBtn: {
