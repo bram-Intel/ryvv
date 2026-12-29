@@ -16,12 +16,20 @@ export interface RyvvInteractiveMapProps {
   pickup: MapStopPoint;
   dropoff?: MapStopPoint | null;
   driverCoords?: { lat: number; lng: number } | null;
+  /** Optional live rider GPS position shown to Driver (or Rider) when live pickup location sharing is on */
+  riderLiveCoords?: { lat: number; lng: number } | null;
+  /** Optional live walking distance pill in meters (e.g. "180 m to pickup") */
+  walkingDistanceMeters?: number | null;
   /** Optional road-snapped polyline points from OSRM / Routes API */
   routeCoordinates?: Array<{ lat: number; lng: number }>;
   showPickupCallout?: boolean;
+  /** Compact non-interactive route preview mode (used in Trip History Detail receipts) */
+  compactPreview?: boolean;
   onPressPickupCallout?: () => void;
   onPressRecenter?: () => void;
   topLeftSlot?: React.ReactNode;
+  /** Floating right-side map controls stacked above the recenter FAB (e.g. Location Share beacon + Safety shield) */
+  rightFloatingSlot?: React.ReactNode;
   height?: number | "full";
   /** Bottom inset reserved for floating booking sheets so route & recenter FAB stay unobstructed */
   bottomOverlayInset?: number;
@@ -48,11 +56,15 @@ export function RyvvInteractiveMap({
   pickup,
   dropoff,
   driverCoords,
+  riderLiveCoords,
+  walkingDistanceMeters,
   routeCoordinates,
   showPickupCallout = true,
+  compactPreview = false,
   onPressPickupCallout,
   onPressRecenter,
   topLeftSlot,
+  rightFloatingSlot,
   height = "full",
   bottomOverlayInset = 0
 }: RyvvInteractiveMapProps) {
@@ -128,10 +140,14 @@ export function RyvvInteractiveMap({
         style={StyleSheet.absoluteFill}
         initialRegion={region}
         customMapStyle={isDark ? MIDNIGHT_MAP_STYLE : DAYLIGHT_MAP_STYLE}
-        showsUserLocation
+        showsUserLocation={!compactPreview}
         showsMyLocationButton={false}
         showsCompass={false}
         toolbarEnabled={false}
+        scrollEnabled={!compactPreview}
+        zoomEnabled={!compactPreview}
+        pitchEnabled={!compactPreview}
+        rotateEnabled={!compactPreview}
       >
         {/* Pickup Pin */}
         <Marker coordinate={{ latitude: pickup.lat, longitude: pickup.lng }} anchor={{ x: 0.5, y: 0.5 }}>
@@ -152,6 +168,29 @@ export function RyvvInteractiveMap({
           <Marker coordinate={{ latitude: driverCoords.lat, longitude: driverCoords.lng }} anchor={{ x: 0.5, y: 0.5 }}>
             <View style={[styles.driverBeacon, { backgroundColor: theme.brand.velocitySky, borderColor: "#FFFFFF" }]} />
           </Marker>
+        ) : null}
+
+        {/* Live Shared Rider Walking Beacon (visible on Driver map & Rider pickup map) */}
+        {riderLiveCoords ? (
+          <>
+            <Marker
+              coordinate={{ latitude: riderLiveCoords.lat, longitude: riderLiveCoords.lng }}
+              anchor={{ x: 0.5, y: 0.5 }}
+            >
+              <View style={styles.riderLiveOuter}>
+                <View style={[styles.riderLiveDot, { backgroundColor: "#18A0FB" }]} />
+              </View>
+            </Marker>
+            <Polyline
+              coordinates={[
+                { latitude: riderLiveCoords.lat, longitude: riderLiveCoords.lng },
+                { latitude: pickup.lat, longitude: pickup.lng }
+              ]}
+              strokeColor="#38BDF8"
+              strokeWidth={3}
+              lineDashPattern={[6, 6]}
+            />
+          </>
         ) : null}
 
         {/* Double-Layered Electric Velocity Road-Snapped Route Corridor */}
@@ -202,22 +241,60 @@ export function RyvvInteractiveMap({
         </View>
       ) : null}
 
-      {/* Bottom Right Floating Recenter FAB — sits cleanly above any floating booking sheet */}
-      <Pressable
-        onPress={handleRecenter}
-        accessibilityRole="button"
-        accessibilityLabel="Center map on pickup location"
-        style={[
-          styles.recenterFab,
-          {
-            bottom: Math.max(20, bottomOverlayInset + 16),
-            backgroundColor: isDark ? "rgba(16, 27, 51, 0.94)" : "#FFFFFF",
-            borderColor: theme.border.brand
-          }
-        ]}
-      >
-        <Navigation size={18} color={theme.brand.velocitySky} />
-      </Pressable>
+      {/* Optional Walking Distance-to-Pickup Pill */}
+      {!compactPreview && typeof walkingDistanceMeters === "number" && walkingDistanceMeters >= 35 ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.walkBadgeWrap,
+            { top: showPickupCallout ? 74 : 18 }
+          ]}
+        >
+          <View
+            style={[
+              styles.walkBadge,
+              {
+                backgroundColor: isDark ? "rgba(10, 18, 36, 0.94)" : "rgba(255, 255, 255, 0.96)",
+                borderColor: theme.border.brand
+              }
+            ]}
+          >
+            <View style={[styles.walkDot, { backgroundColor: theme.brand.velocitySky }]} />
+            <Text style={[styles.walkText, { color: theme.text.primary }]}>
+              {walkingDistanceMeters >= 1000
+                ? `${(walkingDistanceMeters / 1000).toFixed(1)} km to pickup`
+                : `${Math.round(walkingDistanceMeters)} m to pickup`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {/* Floating Right Controls (Location Share Beacon + Safety Shield + Recenter FAB) */}
+      {!compactPreview ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.rightControlsCol,
+            { bottom: Math.max(20, bottomOverlayInset + 16) }
+          ]}
+        >
+          {rightFloatingSlot}
+          <Pressable
+            onPress={handleRecenter}
+            accessibilityRole="button"
+            accessibilityLabel="Center map on pickup location"
+            style={[
+              styles.recenterFabInline,
+              {
+                backgroundColor: isDark ? "rgba(16, 27, 51, 0.94)" : "#FFFFFF",
+                borderColor: theme.border.brand
+              }
+            ]}
+          >
+            <Navigation size={18} color={theme.brand.velocitySky} />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -262,10 +339,14 @@ const styles = StyleSheet.create({
   },
   calloutLabel: { fontSize: 11, fontWeight: "600" },
   calloutValue: { fontSize: 13, fontWeight: "800", marginTop: 1 },
-  recenterFab: {
+  rightControlsCol: {
     position: "absolute",
     right: 16,
-    bottom: 20,
+    alignItems: "flex-end",
+    gap: 10,
+    zIndex: 12
+  },
+  recenterFabInline: {
     width: 46,
     height: 46,
     borderRadius: 23,
@@ -277,6 +358,51 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 4
+  },
+  walkBadgeWrap: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    zIndex: 9
+  },
+  walkBadge: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    shadowColor: "#040814",
+    shadowOpacity: 0.16,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3
+  },
+  walkDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4
+  },
+  walkText: {
+    fontSize: 12.5,
+    fontWeight: "800"
+  },
+  riderLiveOuter: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: "rgba(24, 160, 251, 0.28)",
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  riderLiveDot: {
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    borderWidth: 2.5,
+    borderColor: "#FFFFFF"
   },
   pickupRing: {
     width: 34,

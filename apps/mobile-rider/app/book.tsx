@@ -25,14 +25,17 @@ import {
   Minus,
   Phone,
   Plus,
+  Radio,
   RefreshCw,
   Search,
+  ShieldCheck,
   X
 } from "lucide-react-native";
 import {
   formatNgnFromKobo,
   haversineDistanceMeters,
   MIN_TRIP_DISTANCE_METERS,
+  type TripCallSignalPayload,
   type TripOfferPayload,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
@@ -48,13 +51,17 @@ import {
   RyvvCardWaveIcon,
   RyvvCashIcon,
   RyvvChatIcon,
+  RyvvContactOptionsModal,
+  RyvvDriverTrustSheet,
   RyvvFadeSlide,
   RyvvIconBadge,
   RyvvInteractiveMap,
+  RyvvLocationShareModal,
   RyvvMapSonarOverlay,
   RyvvPressableScale,
   RyvvPulseBeacon,
   RyvvRadarShareIcon,
+  RyvvSafetyCenterModal,
   RyvvScanBar,
   RyvvSheetEntrance,
   RyvvSkeleton,
@@ -63,9 +70,11 @@ import {
   RyvvTripChatModal,
   RyvvTripRatingModal,
   RyvvValuePop,
+  RyvvVoiceCallModal,
   selectBookingDerived,
   useRyvvAuth,
   useRyvvTheme,
+  type ActiveCallPhase,
   type AssignedDriverSummary,
   type BookingPaymentMethod,
   type CachedPlaceResult,
@@ -88,22 +97,62 @@ export default function RiderMapBookingScreen() {
   const { theme, isDark } = useRyvvTheme();
   const { api, socket, socketConnected } = useRyvvAuth();
   const router = useRouter();
-  const params = useLocalSearchParams<{ city?: string; destId?: string }>();
+  const params = useLocalSearchParams<{
+    city?: string;
+    destId?: string;
+    pickupName?: string;
+    pickupAddress?: string;
+    pickupLat?: string;
+    pickupLng?: string;
+    dropoffName?: string;
+    dropoffAddress?: string;
+    dropoffLat?: string;
+    dropoffLng?: string;
+  }>();
 
   const citySlug = "lagos" as const;
   const cityLandmarks = useMemo(() => getCityLandmarks(citySlug), [citySlug]);
 
+  const initialPickup = useMemo(() => {
+    const lat = Number(params.pickupLat);
+    const lng = Number(params.pickupLng);
+    if (params.pickupAddress && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) {
+      return {
+        name: params.pickupName || params.pickupAddress.split(",")[0] || params.pickupAddress,
+        address: params.pickupAddress,
+        lat,
+        lng
+      };
+    }
+    return sessionBookingDraft?.pickup ?? cityLandmarks[0]!;
+  }, [cityLandmarks, params.pickupAddress, params.pickupLat, params.pickupLng, params.pickupName]);
+
   const initialDest = useMemo(() => {
+    const lat = Number(params.dropoffLat);
+    const lng = Number(params.dropoffLng);
+    if (params.dropoffAddress && Number.isFinite(lat) && Number.isFinite(lng) && lat !== 0) {
+      return {
+        name: params.dropoffName || params.dropoffAddress.split(",")[0] || params.dropoffAddress,
+        address: params.dropoffAddress,
+        lat,
+        lng
+      };
+    }
     if (params.destId) {
       const found = cityLandmarks.find((l) => l.id === params.destId);
       if (found) return found;
     }
     return sessionBookingDraft?.dropoff ?? cityLandmarks[1]!;
-  }, [cityLandmarks, params.destId]);
+  }, [
+    cityLandmarks,
+    params.destId,
+    params.dropoffAddress,
+    params.dropoffLat,
+    params.dropoffLng,
+    params.dropoffName
+  ]);
 
-  const [pickup, setPickup] = useState<MapStopPoint>(
-    () => sessionBookingDraft?.pickup ?? cityLandmarks[0]!
-  );
+  const [pickup, setPickup] = useState<MapStopPoint>(() => initialPickup);
   const [dropoff, setDropoff] = useState<MapStopPoint>(() => initialDest);
 
   const [bookingState, dispatchBooking] = useReducer(
@@ -122,6 +171,22 @@ export default function RiderMapBookingScreen() {
   const [driverLocation, setDriverLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [chatOpen, setChatOpen] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [safetyCenterOpen, setSafetyCenterOpen] = useState(false);
+  const [locationShareModalOpen, setLocationShareModalOpen] = useState(false);
+  const [shareLiveLocation, setShareLiveLocation] = useState(true);
+  const [riderLiveCoords, setRiderLiveCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [trustDriverTarget, setTrustDriverTarget] = useState<{
+    driverId: string;
+    name: string;
+    avatarUrl?: string | null;
+  } | null>(null);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [voiceCallState, setVoiceCallState] = useState<{
+    callId: string;
+    phase: ActiveCallPhase;
+    name: string;
+    avatarUrl?: string | null;
+  } | null>(null);
   const [ratingPrompt, setRatingPrompt] = useState<{
     tripId: string;
     driverName: string;
@@ -298,19 +363,145 @@ export default function RiderMapBookingScreen() {
         setDriverEtaSeconds(payload.etaSeconds);
       }
     };
+    const onCallSignal = (payload: TripCallSignalPayload) => {
+      const currentTrip = activeTripRef.current;
+      if (!currentTrip || payload.tripId !== currentTrip.id) return;
+      if (payload.signal === "RINGING") {
+        setVoiceCallState({
+          callId: payload.callId,
+          phase: "INCOMING_RINGING",
+          name: payload.fromName ?? assignedDriverRef.current?.fullName ?? "RYVV Driver",
+          avatarUrl: payload.fromAvatarUrl ?? assignedDriverRef.current?.avatarUrl ?? null
+        });
+      } else if (payload.signal === "ACCEPTED") {
+        setVoiceCallState((prev) =>
+          prev && prev.callId === payload.callId ? { ...prev, phase: "CONNECTED" } : prev
+        );
+      } else if (payload.signal === "DECLINED" || payload.signal === "ENDED") {
+        setVoiceCallState((prev) => (prev && prev.callId === payload.callId ? null : prev));
+      }
+    };
 
     raw.on("trip:offer:received", onOfferReceived);
     raw.on("trip:offer:expired", onOfferExpired);
     raw.on("trip:state:updated", onTripState);
     raw.on("trip:driver:location", onDriverLocation);
+    raw.on("trip:call:signal", onCallSignal);
 
     return () => {
       raw.off("trip:offer:received", onOfferReceived);
       raw.off("trip:offer:expired", onOfferExpired);
       raw.off("trip:state:updated", onTripState);
       raw.off("trip:driver:location", onDriverLocation);
+      raw.off("trip:call:signal", onCallSignal);
     };
   }, [socket, socketConnected, syncActiveTrip]);
+
+  // Stream Rider live walking GPS to matched Driver while approaching pickup (if shareLiveLocation is ON)
+  useEffect(() => {
+    const canShare =
+      Boolean(activeTrip) &&
+      (activeTrip?.status === "ACCEPTED" || activeTrip?.status === "DRIVER_ARRIVED");
+    if (!canShare || !activeTrip) {
+      setRiderLiveCoords(null);
+      return;
+    }
+    if (!shareLiveLocation) {
+      setRiderLiveCoords(null);
+      socket.emitRiderLocation({
+        tripId: activeTrip.id,
+        sharing: false,
+        timestampMs: Date.now()
+      });
+      return;
+    }
+
+    let cancelled = false;
+    const emitNow = async () => {
+      if (Platform.OS === "web") return;
+      try {
+        const perm = await Location.getForegroundPermissionsAsync();
+        if (perm.status !== "granted") return;
+        const pos = await Location.getCurrentPositionAsync({
+          accuracy: Location.Accuracy.Balanced
+        });
+        if (cancelled) return;
+        const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+        setRiderLiveCoords(coords);
+        socket.emitRiderLocation({
+          tripId: activeTrip.id,
+          sharing: true,
+          location: coords,
+          timestampMs: Date.now()
+        });
+      } catch {
+        // ignore transient GPS failure
+      }
+    };
+
+    void emitNow();
+    const timer = setInterval(() => void emitNow(), 8_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeTrip?.id, activeTrip?.status, shareLiveLocation, socket]);
+
+  const handleStartFreeVoiceCall = () => {
+    if (!activeTrip || !assignedDriver) return;
+    const callId = createIdempotencyKey();
+    setVoiceCallState({
+      callId,
+      phase: "OUTGOING_RINGING",
+      name: assignedDriver.fullName,
+      avatarUrl: assignedDriver.avatarUrl ?? null
+    });
+    socket.emitCallSignal({
+      tripId: activeTrip.id,
+      callId,
+      signal: "RINGING",
+      timestampMs: Date.now()
+    });
+    void api.logTripCall(activeTrip.id, "CALL_OUTGOING", "Free private call").catch(() => undefined);
+  };
+
+  const handleAcceptVoiceCall = () => {
+    if (!activeTrip || !voiceCallState) return;
+    setVoiceCallState((prev) => (prev ? { ...prev, phase: "CONNECTED" } : null));
+    socket.emitCallSignal({
+      tripId: activeTrip.id,
+      callId: voiceCallState.callId,
+      signal: "ACCEPTED",
+      timestampMs: Date.now()
+    });
+  };
+
+  const handleEndVoiceCall = () => {
+    if (activeTrip && voiceCallState) {
+      socket.emitCallSignal({
+        tripId: activeTrip.id,
+        callId: voiceCallState.callId,
+        signal: voiceCallState.phase === "INCOMING_RINGING" ? "DECLINED" : "ENDED",
+        timestampMs: Date.now()
+      });
+    }
+    setVoiceCallState(null);
+  };
+
+  const walkingDistanceMeters = useMemo(() => {
+    if (
+      !activeTrip ||
+      !riderLiveCoords ||
+      !shareLiveLocation ||
+      (activeTrip.status !== "ACCEPTED" && activeTrip.status !== "DRIVER_ARRIVED")
+    ) {
+      return null;
+    }
+    return haversineDistanceMeters(riderLiveCoords, {
+      lat: activeTrip.pickupLat,
+      lng: activeTrip.pickupLng
+    });
+  }, [activeTrip, riderLiveCoords, shareLiveLocation]);
 
   // Live fare estimate with AbortController (cancels out-of-order requests cleanly) & min-distance guard
   useEffect(() => {
@@ -644,6 +835,8 @@ export default function RiderMapBookingScreen() {
               : dropoff
           }
           driverCoords={driverLocation}
+          riderLiveCoords={shareLiveLocation ? riderLiveCoords : null}
+          walkingDistanceMeters={walkingDistanceMeters}
           routeCoordinates={
             activeTrip && activeRoutePoints.length >= 2
               ? activeRoutePoints
@@ -652,6 +845,58 @@ export default function RiderMapBookingScreen() {
           showPickupCallout={!activeTrip}
           onPressPickupCallout={() => setPickerTarget("pickup")}
           onPressRecenter={() => void handleRecenterGps()}
+          rightFloatingSlot={
+            activeTrip ? (
+              <>
+                {(activeTrip.status === "ACCEPTED" || activeTrip.status === "DRIVER_ARRIVED") ? (
+                  <RyvvPressableScale
+                    scaleTo={0.92}
+                    onPress={() => setLocationShareModalOpen(true)}
+                    accessibilityLabel={
+                      shareLiveLocation
+                        ? "Live location sharing active. Tap to manage"
+                        : "Live location sharing paused. Tap to enable"
+                    }
+                    style={[
+                      styles.mapBeaconBtn,
+                      {
+                        backgroundColor: shareLiveLocation
+                          ? isDark
+                            ? "rgba(24, 160, 251, 0.24)"
+                            : "rgba(235, 244, 255, 0.96)"
+                          : isDark
+                            ? "rgba(16, 27, 51, 0.94)"
+                            : "#FFFFFF",
+                        borderColor: shareLiveLocation ? theme.brand.velocitySky : theme.border.subtle
+                      }
+                    ]}
+                  >
+                    <Radio
+                      size={19}
+                      color={shareLiveLocation ? theme.brand.velocitySky : theme.text.muted}
+                    />
+                  </RyvvPressableScale>
+                ) : null}
+                <RyvvPressableScale
+                  scaleTo={0.94}
+                  onPress={() => setSafetyCenterOpen(true)}
+                  accessibilityLabel="Open RYVV Safety Center"
+                  style={[
+                    styles.mapSafetyPill,
+                    {
+                      backgroundColor: isDark ? "rgba(10, 18, 36, 0.95)" : "#FFFFFF",
+                      borderColor: theme.border.brand
+                    }
+                  ]}
+                >
+                  <ShieldCheck size={17} color={theme.brand.velocitySky} />
+                  <Text style={[styles.mapSafetyPillText, { color: theme.text.primary }]}>
+                    Safety
+                  </Text>
+                </RyvvPressableScale>
+              </>
+            ) : null
+          }
           topLeftSlot={
             <SafeAreaView edges={["top"]}>
               <Pressable
@@ -806,6 +1051,17 @@ export default function RiderMapBookingScreen() {
                     { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
                   ]}
                 >
+                  <Pressable
+                    onPress={() =>
+                      setTrustDriverTarget({
+                        driverId: assignedDriver.driverId,
+                        name: assignedDriver.fullName,
+                        avatarUrl: assignedDriver.avatarUrl ?? null
+                      })
+                    }
+                    style={{ flexDirection: "row", alignItems: "center", gap: 11, flex: 1, minWidth: 0 }}
+                    accessibilityLabel={`Inspect ${assignedDriver.fullName} profile and verifications`}
+                  >
                   {assignedDriver.avatarUrl ? (
                     <Image
                       source={{ uri: assignedDriver.avatarUrl }}
@@ -870,6 +1126,7 @@ export default function RiderMapBookingScreen() {
                       ) : null}
                     </View>
                   </View>
+                  </Pressable>
 
                   <View style={styles.commBtns}>
                     <RyvvPressableScale
@@ -883,21 +1140,17 @@ export default function RiderMapBookingScreen() {
                     >
                       <RyvvChatIcon size={19} color={theme.text.brandAccent} filled />
                     </RyvvPressableScale>
-                    {assignedDriver.phoneE164 ? (
-                      <RyvvPressableScale
-                        scaleTo={0.9}
-                        onPress={() =>
-                          void Linking.openURL(`tel:${assignedDriver.phoneE164}`).catch(() => undefined)
-                        }
-                        accessibilityLabel="Call driver"
-                        style={[
-                          styles.commBtn,
-                          { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
-                        ]}
-                      >
-                        <Phone size={17} color={theme.text.primary} />
-                      </RyvvPressableScale>
-                    ) : null}
+                    <RyvvPressableScale
+                      scaleTo={0.9}
+                      onPress={() => setContactModalOpen(true)}
+                      accessibilityLabel="Call driver"
+                      style={[
+                        styles.commBtn,
+                        { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                      ]}
+                    >
+                      <Phone size={17} color={theme.text.primary} />
+                    </RyvvPressableScale>
                   </View>
                 </View>
               ) : null}
@@ -969,7 +1222,16 @@ export default function RiderMapBookingScreen() {
                             { backgroundColor: theme.bg.surface, borderColor: theme.border.brand }
                           ]}
                         >
-                          <View style={styles.offerTopRow}>
+                          <Pressable
+                            onPress={() =>
+                              setTrustDriverTarget({
+                                driverId: offer.driverId,
+                                name: offer.driverName,
+                                avatarUrl: offer.driverAvatarUrl ?? null
+                              })
+                            }
+                            style={styles.offerTopRow}
+                          >
                             {offer.driverAvatarUrl ? (
                               <Image
                                 source={{ uri: offer.driverAvatarUrl }}
@@ -1048,7 +1310,7 @@ export default function RiderMapBookingScreen() {
                                 {etaMins} min
                               </Text>
                             </View>
-                          </View>
+                          </Pressable>
 
                           <View
                             style={[
@@ -1132,9 +1394,9 @@ export default function RiderMapBookingScreen() {
 
                 <RyvvPressableScale
                   haptic="light"
-                  onPress={handleSos}
+                  onPress={() => setSafetyCenterOpen(true)}
                   accessibilityRole="button"
-                  accessibilityLabel="Trigger Emergency SOS"
+                  accessibilityLabel="Open Safety Center and Emergency 112"
                   style={[
                     styles.sosTile,
                     {
@@ -1148,9 +1410,9 @@ export default function RiderMapBookingScreen() {
                   </View>
                   <View style={{ minWidth: 0 }}>
                     <Text style={[styles.sosTitle, { color: theme.semantic.dangerText }]}>
-                      SOS
+                      Safety
                     </Text>
-                    <Text style={[styles.sosSub, { color: theme.text.muted }]}>Alert Ops</Text>
+                    <Text style={[styles.sosSub, { color: theme.text.muted }]}>112 &amp; Ops</Text>
                   </View>
                 </RyvvPressableScale>
               </View>
@@ -1535,7 +1797,72 @@ export default function RiderMapBookingScreen() {
         counterpartyName={assignedDriver?.fullName ?? "RYVV Driver"}
         counterpartyAvatarUrl={assignedDriver?.avatarUrl ?? null}
         role="RIDER"
+        onPressCall={
+          assignedDriver
+            ? () => {
+                setChatOpen(false);
+                setContactModalOpen(true);
+              }
+            : undefined
+        }
         onClose={() => setChatOpen(false)}
+      />
+
+      {/* Driver Trust Profile & Verifications Sheet */}
+      <RyvvDriverTrustSheet
+        visible={Boolean(trustDriverTarget)}
+        driverId={trustDriverTarget?.driverId ?? null}
+        fallbackName={trustDriverTarget?.name}
+        fallbackAvatarUrl={trustDriverTarget?.avatarUrl}
+        onClose={() => setTrustDriverTarget(null)}
+      />
+
+      {/* Dedicated In-Trip RYVV Safety Center */}
+      <RyvvSafetyCenterModal
+        visible={safetyCenterOpen}
+        tripId={activeTrip?.id ?? null}
+        assignedDriver={assignedDriver}
+        onShareRide={() => void handleShareTrip()}
+        onTriggerSos={handleSos}
+        onOpenSupport={() => router.push("/support")}
+        onOpenEmergencyContacts={() => router.push("/safety")}
+        onClose={() => setSafetyCenterOpen(false)}
+      />
+
+      {/* Live Pickup Location Sharing Toggle Sheet */}
+      <RyvvLocationShareModal
+        visible={locationShareModalOpen}
+        sharingEnabled={shareLiveLocation}
+        onConfirmToggle={() => setShareLiveLocation((prev) => !prev)}
+        onClose={() => setLocationShareModalOpen(false)}
+      />
+
+      {/* Contacting Driver Choice Sheet (Free Private Call vs Regular Phone) */}
+      <RyvvContactOptionsModal
+        visible={contactModalOpen}
+        counterpartyName={assignedDriver?.fullName ?? "your driver"}
+        counterpartyRole="driver"
+        phoneE164={assignedDriver?.phoneE164}
+        onSelectFreeCall={handleStartFreeVoiceCall}
+        onSelectRegularCall={() => {
+          if (activeTrip) {
+            void api
+              .logTripCall(activeTrip.id, "CALL_OUTGOING", "Regular phone call")
+              .catch(() => undefined);
+          }
+        }}
+        onClose={() => setContactModalOpen(false)}
+      />
+
+      {/* Full-Screen RYVV Private Voice Call Overlay */}
+      <RyvvVoiceCallModal
+        visible={Boolean(voiceCallState)}
+        phase={voiceCallState?.phase ?? "OUTGOING_RINGING"}
+        counterpartyName={voiceCallState?.name ?? assignedDriver?.fullName ?? "RYVV Driver"}
+        counterpartySubtitle="Your driver"
+        counterpartyAvatarUrl={voiceCallState?.avatarUrl ?? assignedDriver?.avatarUrl ?? null}
+        onAccept={handleAcceptVoiceCall}
+        onEnd={handleEndVoiceCall}
       />
 
       {/* Structured Cancellation Reason Modal */}
@@ -1665,6 +1992,37 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 5
+  },
+  mapBeaconBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#040814",
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5
+  },
+  mapSafetyPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    borderRadius: 22,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    shadowColor: "#040814",
+    shadowOpacity: 0.2,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 5
+  },
+  mapSafetyPillText: {
+    fontSize: 13.5,
+    fontWeight: "800"
   },
   sheet: {
     position: "absolute",

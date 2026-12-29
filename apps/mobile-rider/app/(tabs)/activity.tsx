@@ -12,15 +12,18 @@ import { formatNgnFromKobo } from "@ryvv/shared";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   RyvvButton,
+  RyvvDriverTrustSheet,
   RyvvEmptyReceiptArt,
   RyvvFadeSlide,
   RyvvPressableScale,
   RyvvPullToRefreshScrollView,
   RyvvSkeleton,
   RyvvSlidingPillTrack,
+  RyvvTripRatingModal,
   RyvvTripReceiptModal,
   useRyvvAuth,
   useRyvvTheme,
+  type TripHistoryDriverSummary,
   type TripRecord
 } from "@ryvv/mobile-core";
 import { RIDER_FLEET_ICONS } from "../../src/assets";
@@ -51,6 +54,8 @@ export default function RiderActivityScreen() {
   const [filter, setFilter] = useState<FilterTab>("ALL");
   const [trips, setTrips] = useState<TripRecord[]>([]);
   const [selectedTrip, setSelectedTrip] = useState<TripRecord | null>(null);
+  const [inspectDriver, setInspectDriver] = useState<TripHistoryDriverSummary | null>(null);
+  const [rateModalTrip, setRateModalTrip] = useState<TripRecord | null>(null);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
@@ -283,10 +288,82 @@ export default function RiderActivityScreen() {
         trip={selectedTrip}
         perspective="RIDER"
         onClose={() => setSelectedTrip(null)}
-        primaryActionLabel="Book another ride"
-        onPrimaryAction={() => {
+        onOpenSupport={() => {
           setSelectedTrip(null);
-          router.push("/book");
+          router.push("/support");
+        }}
+        onRepeatRide={(t) => {
+          setSelectedTrip(null);
+          router.push({
+            pathname: "/book",
+            params: {
+              pickupName: t.pickupAddress.split(",")[0] ?? t.pickupAddress,
+              pickupAddress: t.pickupAddress,
+              pickupLat: String(t.pickupLat),
+              pickupLng: String(t.pickupLng),
+              dropoffName: t.dropoffAddress.split(",")[0] ?? t.dropoffAddress,
+              dropoffAddress: t.dropoffAddress,
+              dropoffLat: String(t.dropoffLat),
+              dropoffLng: String(t.dropoffLng)
+            }
+          });
+        }}
+        onReturnRoute={(t) => {
+          setSelectedTrip(null);
+          router.push({
+            pathname: "/book",
+            params: {
+              pickupName: t.dropoffAddress.split(",")[0] ?? t.dropoffAddress,
+              pickupAddress: t.dropoffAddress,
+              pickupLat: String(t.dropoffLat),
+              pickupLng: String(t.dropoffLng),
+              dropoffName: t.pickupAddress.split(",")[0] ?? t.pickupAddress,
+              dropoffAddress: t.pickupAddress,
+              dropoffLat: String(t.pickupLat),
+              dropoffLng: String(t.pickupLng)
+            }
+          });
+        }}
+        onInspectDriver={(drv) => {
+          setSelectedTrip(null);
+          setInspectDriver(drv);
+        }}
+        onRateTrip={(t) => {
+          setSelectedTrip(null);
+          setRateModalTrip(t);
+        }}
+        onRemoveFromHistory={async (t) => {
+          try {
+            await api.hideTripFromHistory(t.id);
+            setTrips((prev) => prev.filter((item) => item.id !== t.id));
+            setSelectedTrip(null);
+          } catch {
+            // keep visible on network failure
+          }
+        }}
+      />
+
+      <RyvvDriverTrustSheet
+        visible={Boolean(inspectDriver)}
+        driverId={inspectDriver?.driverId ?? null}
+        fallbackName={inspectDriver?.fullName}
+        fallbackAvatarUrl={inspectDriver?.avatarUrl}
+        onClose={() => setInspectDriver(null)}
+      />
+
+      <RyvvTripRatingModal
+        visible={Boolean(rateModalTrip)}
+        tripId={rateModalTrip?.id ?? null}
+        subjectName={rateModalTrip?.driverSummary?.fullName ?? "your driver"}
+        subjectAvatarUrl={rateModalTrip?.driverSummary?.avatarUrl ?? null}
+        fareLabel={
+          rateModalTrip
+            ? formatNgnFromKobo(rateModalTrip.agreedFareKobo ?? rateModalTrip.proposedFareKobo)
+            : undefined
+        }
+        onDone={() => {
+          setRateModalTrip(null);
+          void loadHistory(false);
         }}
       />
     </SafeAreaView>

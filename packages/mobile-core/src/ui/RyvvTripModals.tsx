@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import {
+  Alert,
   Animated,
   Image,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   PanResponder,
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -15,17 +18,34 @@ import {
   type StyleProp,
   type ViewStyle
 } from "react-native";
-import { Lock, Send, Star, X } from "lucide-react-native";
+import {
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Check,
+  Clock,
+  FileText,
+  Headphones,
+  Phone,
+  RotateCcw,
+  Route,
+  Send,
+  ShieldCheck,
+  Star,
+  Trash2,
+  X
+} from "lucide-react-native";
 import {
   formatCommissionPercent,
   formatNgnFromKobo,
   type TripChatMessagePayload
 } from "@ryvv/shared";
-import type { TripRecord } from "../api/client";
+import type { TripHistoryDriverSummary, TripRecord } from "../api/client";
 import { useRyvvAuth } from "../auth/AuthProvider";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvBadge } from "./RyvvBadge";
 import { RyvvButton } from "./RyvvButton";
+import { RyvvInteractiveMap } from "./RyvvInteractiveMap";
 import { RyvvPressableScale, RyvvValuePop } from "./RyvvMotion";
 
 const RIDER_QUICK_REPLIES = [
@@ -50,9 +70,24 @@ const STAR_CAPTIONS: Record<number, string> = {
   5: "Outstanding trip!"
 };
 
+function formatDayHeading(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long"
+  });
+}
+
+function formatClock(iso?: string | null): string {
+  if (!iso) return "";
+  return new Date(iso).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
 /**
  * Interactive swipe-down-to-dismiss bottom sheet container for all RYVV modals.
- * Dragging the top handle/header downward follows the finger at 60fps and dismisses smoothly.
  */
 function RyvvSwipeDownSheet({
   visible,
@@ -130,7 +165,8 @@ function RyvvSwipeDownSheet({
 
 /**
  * Real-Time Private In-Trip Chat Modal (shared between Rider & Driver apps).
- * Syncs history via REST and streams live messages over Socket.IO with private number protection.
+ * Features dismissible safety banner, date headers, [Auto] greetings, structured Call timeline cards,
+ * shielded call trigger, delivery checkmarks, and quick replies.
  */
 export function RyvvTripChatModal({
   visible,
@@ -138,6 +174,7 @@ export function RyvvTripChatModal({
   counterpartyName,
   counterpartyAvatarUrl,
   role,
+  onPressCall,
   onClose
 }: {
   visible: boolean;
@@ -145,6 +182,7 @@ export function RyvvTripChatModal({
   counterpartyName: string;
   counterpartyAvatarUrl?: string | null;
   role: "RIDER" | "DRIVER";
+  onPressCall?: () => void;
   onClose: () => void;
 }) {
   const { theme, isDark } = useRyvvTheme();
@@ -152,6 +190,7 @@ export function RyvvTripChatModal({
   const [messages, setMessages] = useState<TripChatMessagePayload[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [showSafetyBanner, setShowSafetyBanner] = useState(true);
   const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
 
   useEffect(() => {
@@ -201,6 +240,7 @@ export function RyvvTripChatModal({
 
   const quickReplies = role === "DRIVER" ? DRIVER_QUICK_REPLIES : RIDER_QUICK_REPLIES;
   const initials = counterpartyName.trim().slice(0, 1).toUpperCase() || "R";
+  const counterpartyLabel = role === "RIDER" ? "Driver" : "Passenger";
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -218,7 +258,7 @@ export function RyvvTripChatModal({
             { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
           ]}
         >
-          {/* Counterparty Identity Header */}
+          {/* Counterparty Identity Header + Shielded Call Action */}
           <View style={[styles.sheetHeader, { borderBottomColor: theme.border.subtle }]}>
             <View style={styles.chatHeaderIdentity}>
               {counterpartyAvatarUrl ? (
@@ -235,25 +275,62 @@ export function RyvvTripChatModal({
                 <Text style={[styles.sheetTitle, { color: theme.text.primary }]} numberOfLines={1}>
                   {counterpartyName}
                 </Text>
-                <View style={styles.privacyRow}>
-                  <Lock size={11} color={theme.semantic.successText} />
-                  <Text style={[styles.privacyText, { color: theme.text.muted }]}>
-                    Private · Phone number protected
-                  </Text>
-                </View>
+                <Text style={[styles.privacyText, { color: theme.text.muted }]}>
+                  {counterpartyLabel}
+                </Text>
               </View>
             </View>
 
-            <Pressable
-              onPress={onClose}
-              style={[styles.closeCircle, { backgroundColor: theme.bg.surface }]}
-              accessibilityLabel="Close messages"
-            >
-              <X size={18} color={theme.text.primary} />
-            </Pressable>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              {onPressCall ? (
+                <RyvvPressableScale
+                  scaleTo={0.9}
+                  onPress={onPressCall}
+                  accessibilityLabel={`Call ${counterpartyName}`}
+                  style={[
+                    styles.headerCallBtn,
+                    { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
+                  ]}
+                >
+                  <Phone size={16} color={theme.brand.velocitySky} />
+                </RyvvPressableScale>
+              ) : null}
+              <Pressable
+                onPress={onClose}
+                style={[styles.closeCircle, { backgroundColor: theme.bg.surface }]}
+                accessibilityLabel="Close messages"
+              >
+                <X size={18} color={theme.text.primary} />
+              </Pressable>
+            </View>
           </View>
 
-          {/* Messages Viewport (flex: 1 so quick replies never float in mid-air!) */}
+          {/* Dismissible Safety Notice Banner */}
+          {showSafetyBanner ? (
+            <View
+              style={[
+                styles.safetyNoticeCard,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+              ]}
+            >
+              <View style={[styles.safetyShieldDot, { backgroundColor: theme.bg.subtleTint }]}>
+                <ShieldCheck size={17} color={theme.brand.velocitySky} />
+              </View>
+              <Text style={[styles.safetyNoticeText, { color: theme.text.secondary }]}>
+                For your safety, keep communication in this chat and don&apos;t share personal
+                details.
+              </Text>
+              <Pressable
+                onPress={() => setShowSafetyBanner(false)}
+                hitSlop={8}
+                accessibilityLabel="Dismiss safety notice"
+              >
+                <X size={16} color={theme.text.muted} />
+              </Pressable>
+            </View>
+          ) : null}
+
+          {/* Messages Viewport */}
           <ScrollView
             ref={scrollRef}
             style={styles.msgScroll}
@@ -271,43 +348,138 @@ export function RyvvTripChatModal({
                 </Text>
               </View>
             ) : (
-              messages.map((m) => {
+              messages.map((m, idx) => {
                 const mine = m.senderUserId === session?.user.id;
+                const prev = idx > 0 ? messages[idx - 1] : null;
+                const showDateHeader =
+                  !prev ||
+                  new Date(prev.createdAtIso).toDateString() !==
+                    new Date(m.createdAtIso).toDateString();
+                const msgType = m.messageType ?? "TEXT";
+                const isCallEvent =
+                  msgType === "CALL_OUTGOING" ||
+                  msgType === "CALL_INCOMING" ||
+                  msgType === "CALL_MISSED";
+                const callHeading = isCallEvent
+                  ? msgType === "CALL_MISSED"
+                    ? "Missed Call"
+                    : mine
+                      ? "Outgoing Call"
+                      : "Incoming Call"
+                  : null;
+
                 return (
-                  <View
-                    key={m.id}
-                    style={[
-                      styles.bubble,
-                      mine
-                        ? [styles.bubbleMine, { backgroundColor: theme.brand.primary }]
-                        : [
-                            styles.bubbleOther,
-                            {
-                              backgroundColor: theme.bg.surface,
-                              borderColor: theme.border.subtle
-                            }
-                          ]
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.bubbleText,
-                        { color: mine ? "#FFFFFF" : theme.text.primary }
-                      ]}
-                    >
-                      {m.body}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.bubbleTime,
-                        { color: mine ? "rgba(255,255,255,0.72)" : theme.text.muted }
-                      ]}
-                    >
-                      {new Date(m.createdAtIso).toLocaleTimeString("en-GB", {
-                        hour: "2-digit",
-                        minute: "2-digit"
-                      })}
-                    </Text>
+                  <View key={m.id} style={{ gap: 8 }}>
+                    {showDateHeader ? (
+                      <Text style={[styles.dateDividerText, { color: theme.text.muted }]}>
+                        {formatDayHeading(m.createdAtIso)}
+                      </Text>
+                    ) : null}
+
+                    {isCallEvent ? (
+                      <View
+                        style={[
+                          styles.callBubble,
+                          mine
+                            ? [
+                                styles.bubbleMine,
+                                {
+                                  backgroundColor: isDark
+                                    ? "rgba(11, 79, 217, 0.34)"
+                                    : theme.bg.subtleTint,
+                                  borderColor: theme.border.brand,
+                                  borderWidth: 1
+                                }
+                              ]
+                            : [
+                                styles.bubbleOther,
+                                {
+                                  backgroundColor: theme.bg.surface,
+                                  borderColor: theme.border.subtle
+                                }
+                              ]
+                        ]}
+                      >
+                        <View style={{ flex: 1, gap: 4 }}>
+                          <Text style={[styles.callBubbleTitle, { color: theme.text.primary }]}>
+                            {callHeading}
+                          </Text>
+                          <View style={styles.callBubbleMetaRow}>
+                            {mine ? (
+                              <ArrowUpRight size={13} color={theme.brand.velocitySky} />
+                            ) : (
+                              <ArrowDownLeft
+                                size={13}
+                                color={
+                                  msgType === "CALL_MISSED"
+                                    ? theme.semantic.dangerText
+                                    : theme.semantic.successText
+                                }
+                              />
+                            )}
+                            <Text style={[styles.callBubbleTime, { color: theme.text.muted }]}>
+                              {formatClock(m.createdAtIso)}
+                              {m.body && m.body !== "Voice call" && m.body !== "Incoming call"
+                                ? ` · ${m.body}`
+                                : ""}
+                            </Text>
+                          </View>
+                        </View>
+                        <View
+                          style={[
+                            styles.callBubbleIconCircle,
+                            { backgroundColor: theme.bg.canvas }
+                          ]}
+                        >
+                          <Phone size={16} color={theme.text.primary} />
+                        </View>
+                      </View>
+                    ) : (
+                      <View
+                        style={[
+                          styles.bubble,
+                          mine
+                            ? [styles.bubbleMine, { backgroundColor: theme.brand.primary }]
+                            : [
+                                styles.bubbleOther,
+                                {
+                                  backgroundColor: theme.bg.surface,
+                                  borderColor: theme.border.subtle
+                                }
+                              ]
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.bubbleText,
+                            { color: mine ? "#FFFFFF" : theme.text.primary }
+                          ]}
+                        >
+                          {m.body}
+                        </Text>
+                        <View style={styles.bubbleFootRow}>
+                          {msgType === "AUTO" ? (
+                            <Text
+                              style={[
+                                styles.autoTag,
+                                { color: mine ? "rgba(255,255,255,0.72)" : theme.text.muted }
+                              ]}
+                            >
+                              [Auto]
+                            </Text>
+                          ) : null}
+                          <Text
+                            style={[
+                              styles.bubbleTime,
+                              { color: mine ? "rgba(255,255,255,0.76)" : theme.text.muted }
+                            ]}
+                          >
+                            {formatClock(m.createdAtIso)}
+                          </Text>
+                          {mine ? <Check size={12} color="rgba(255,255,255,0.84)" /> : null}
+                        </View>
+                      </View>
+                    )}
                   </View>
                 );
               })
@@ -353,7 +525,7 @@ export function RyvvTripChatModal({
               <TextInput
                 value={draft}
                 onChangeText={setDraft}
-                placeholder="Type a message..."
+                placeholder="Be polite while chatting"
                 placeholderTextColor={theme.text.muted}
                 style={[
                   styles.chatInput,
@@ -387,7 +559,14 @@ export function RyvvTripChatModal({
   );
 }
 
-const RATING_TAGS = ["Clean car", "Safe driving", "Polite", "Great AC", "Smooth route", "On time"];
+const RATING_TAGS = [
+  "Polite driver",
+  "Arrived quickly",
+  "Clean & neat",
+  "Safe driving",
+  "Great AC",
+  "Smooth route"
+];
 
 /**
  * Post-Trip 1-5 Star Interactive Rating Modal.
@@ -565,22 +744,39 @@ export function RyvvTripRatingModal({
 }
 
 /**
- * Itemized Trip Receipt Bottom Sheet (tap any past trip in Driver Earnings or Rider Activity).
+ * Rich Completed Trip Details & Itemized Receipt Bottom Sheet.
+ * Includes embedded route map, pickup/dropoff timestamps, duration & distance, interactive Driver card
+ * with Call & Rating, 4 quick actions (Receipt, Support, Repeat ride, Return route), payment breakdown,
+ * and soft "Remove from history" for riders.
  */
 export function RyvvTripReceiptModal({
   trip,
   perspective,
   onClose,
   onPrimaryAction,
-  primaryActionLabel
+  primaryActionLabel,
+  onRepeatRide,
+  onReturnRoute,
+  onOpenSupport,
+  onInspectDriver,
+  onRateTrip,
+  onRemoveFromHistory
 }: {
   trip: TripRecord | null;
   perspective: "DRIVER" | "RIDER";
   onClose: () => void;
   onPrimaryAction?: () => void;
   primaryActionLabel?: string;
+  onRepeatRide?: (trip: TripRecord) => void;
+  onReturnRoute?: (trip: TripRecord) => void;
+  onOpenSupport?: (trip: TripRecord) => void;
+  onInspectDriver?: (driver: TripHistoryDriverSummary) => void;
+  onRateTrip?: (trip: TripRecord) => void;
+  onRemoveFromHistory?: (trip: TripRecord) => Promise<void> | void;
 }) {
   const { theme } = useRyvvTheme();
+  const [removing, setRemoving] = useState(false);
+
   if (!trip) return null;
 
   const cancelled =
@@ -597,13 +793,20 @@ export function RyvvTripReceiptModal({
     : (trip.driverNetKobo ?? Math.max(0, grossFareKobo - commissionKobo - stateLevyKobo));
   const riderTotalKobo = grossFareKobo + bookingFeeKobo;
   const distKm = (trip.estimatedDistanceM / 1000).toFixed(1);
-  const dateStr = new Date(trip.createdAt).toLocaleString("en-GB", {
+  const durationMin = Math.max(
+    1,
+    Math.round((trip.actualDurationS ?? trip.estimatedDurationS) / 60)
+  );
+
+  const headerDate = new Date(trip.createdAt).toLocaleDateString("en-GB", {
     weekday: "short",
     day: "numeric",
     month: "short",
-    hour: "2-digit",
-    minute: "2-digit"
+    year: "numeric"
   });
+  const headerTime = formatClock(trip.createdAt);
+  const pickupClock = formatClock(trip.startedAt ?? trip.createdAt);
+  const dropoffClock = formatClock(trip.completedAt);
 
   const statusLabel =
     trip.status === "COMPLETED"
@@ -614,6 +817,52 @@ export function RyvvTripReceiptModal({
           ? "Cancelled by driver"
           : trip.status.replace(/_/g, " ");
 
+  const handleShareReceipt = async () => {
+    const lines = [
+      `RYVV Trip Receipt · #${trip.id.slice(0, 8).toUpperCase()}`,
+      `${headerDate} · ${headerTime}`,
+      `Status: ${statusLabel}`,
+      `From: ${trip.pickupAddress}`,
+      `To: ${trip.dropoffAddress}`,
+      `Distance: ${distKm} km · Duration: ${durationMin} min`,
+      trip.driverSummary
+        ? `Driver: ${trip.driverSummary.fullName} (${trip.driverSummary.vehicleSummary}${trip.driverSummary.plateNumber ? `, ${trip.driverSummary.plateNumber}` : ""})`
+        : "",
+      `Payment: ${trip.paymentMethod === "CARD" ? "Paystack Digital" : "Cash / Transfer"}`,
+      `Total Paid: ${formatNgnFromKobo(riderTotalKobo)}`
+    ]
+      .filter(Boolean)
+      .join("\n");
+    try {
+      await Share.share({ message: lines, title: "RYVV Trip Receipt" });
+    } catch {
+      // ignore dismiss
+    }
+  };
+
+  const handleConfirmRemove = () => {
+    if (!onRemoveFromHistory) return;
+    if (Platform.OS === "web") {
+      void Promise.resolve(onRemoveFromHistory(trip)).finally(() => setRemoving(false));
+      return;
+    }
+    Alert.alert(
+      "Remove from history?",
+      "This hides the trip from your personal activity list. Receipts and safety records remain protected.",
+      [
+        { text: "Keep it", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            setRemoving(true);
+            void Promise.resolve(onRemoveFromHistory(trip)).finally(() => setRemoving(false));
+          }
+        }
+      ]
+    );
+  };
+
   return (
     <Modal visible={Boolean(trip)} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.backdrop}>
@@ -622,149 +871,412 @@ export function RyvvTripReceiptModal({
           visible={Boolean(trip)}
           onClose={onClose}
           handleColor={theme.border.strong}
-          style={[styles.ratingSheet, { backgroundColor: theme.bg.canvas }]}
+          style={[styles.detailSheet, { backgroundColor: theme.bg.canvas }]}
         >
-          <View style={styles.ratingHead}>
-            <View style={{ flex: 1 }}>
-              <View style={{ flexDirection: "row", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                <RyvvBadge
-                  label={statusLabel}
-                  tone={cancelled ? "danger" : trip.status === "COMPLETED" ? "success" : "brand"}
-                />
-                <Text style={[styles.receiptRef, { color: theme.text.muted }]}>
-                  #{trip.id.slice(0, 8).toUpperCase()}
-                </Text>
-              </View>
-              <Text style={[styles.sheetTitle, { color: theme.text.primary }]}>Trip Receipt</Text>
-              <Text style={[styles.ratingSub, { color: theme.text.muted }]}>
-                {dateStr} · {distKm} km ·{" "}
-                {trip.paymentMethod === "CARD" ? "Paystack Digital" : "Cash / Transfer"}
+          {/* Centered Date Header + Close */}
+          <View style={styles.detailHeader}>
+            <View style={{ width: 36 }} />
+            <View style={{ alignItems: "center", flex: 1 }}>
+              <Text style={[styles.detailDateTitle, { color: theme.text.primary }]}>
+                {headerDate}
+              </Text>
+              <Text style={[styles.detailDateSub, { color: theme.text.muted }]}>
+                {headerTime} · #{trip.id.slice(0, 8).toUpperCase()}
               </Text>
             </View>
             <Pressable
               onPress={onClose}
               style={[styles.closeCircle, { backgroundColor: theme.bg.surface }]}
-              accessibilityLabel="Close receipt"
+              accessibilityLabel="Close trip details"
             >
               <X size={18} color={theme.text.primary} />
             </Pressable>
           </View>
 
-          {/* Route Timeline Card */}
-          <View
-            style={[
-              styles.receiptCard,
-              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
-            ]}
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.detailScrollBody}
           >
-            <View style={styles.routeTimelineRow}>
-              <View style={styles.routeDotsCol}>
-                <View style={[styles.routeDotPickup, { borderColor: theme.brand.velocitySky }]} />
-                <View style={[styles.routeDotLine, { backgroundColor: theme.border.strong }]} />
-                <View style={[styles.routeDotDrop, { backgroundColor: theme.text.primary }]} />
+            {/* Route Card with Embedded Mini Map Preview */}
+            <View
+              style={[
+                styles.receiptCard,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, gap: 14 }
+              ]}
+            >
+              <View style={styles.miniMapBox}>
+                <RyvvInteractiveMap
+                  pickup={{
+                    name: trip.pickupAddress,
+                    address: trip.pickupAddress,
+                    lat: trip.pickupLat,
+                    lng: trip.pickupLng
+                  }}
+                  dropoff={{
+                    name: trip.dropoffAddress,
+                    address: trip.dropoffAddress,
+                    lat: trip.dropoffLat,
+                    lng: trip.dropoffLng
+                  }}
+                  compactPreview
+                  showPickupCallout={false}
+                  height={138}
+                />
               </View>
-              <View style={{ flex: 1, gap: 12 }}>
-                <View>
-                  <Text style={[styles.routeMicro, { color: theme.text.muted }]}>PICKUP</Text>
-                  <Text style={[styles.routeAddrText, { color: theme.text.primary }]}>
-                    {trip.pickupAddress}
+
+              <View style={styles.tierStatusRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.tierHeading, { color: theme.text.primary }]}>
+                    {trip.categoryName ?? "City ride"}
+                  </Text>
+                  <Text style={[styles.tierSub, { color: theme.text.muted }]}>
+                    Ride · {statusLabel}
                   </Text>
                 </View>
-                <View>
-                  <Text style={[styles.routeMicro, { color: theme.text.muted }]}>DESTINATION</Text>
-                  <Text style={[styles.routeAddrText, { color: theme.text.primary }]}>
-                    {trip.dropoffAddress}
-                  </Text>
+                <RyvvBadge
+                  label={statusLabel}
+                  tone={cancelled ? "danger" : trip.status === "COMPLETED" ? "success" : "brand"}
+                />
+              </View>
+
+              {/* Pickup -> Dropoff Timeline with Timestamps */}
+              <View style={styles.routeTimelineRow}>
+                <View style={styles.routeDotsCol}>
+                  <View style={[styles.routeDotPickup, { borderColor: theme.brand.velocitySky }]} />
+                  <View style={[styles.routeDotLine, { backgroundColor: theme.border.strong }]} />
+                  <View style={[styles.routeDotDrop, { backgroundColor: theme.text.primary }]} />
+                </View>
+                <View style={{ flex: 1, gap: 12 }}>
+                  <View style={styles.stopTimeRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.routeMicro, { color: theme.text.muted }]}>PICKUP</Text>
+                      <Text style={[styles.routeAddrText, { color: theme.text.primary }]}>
+                        {trip.pickupAddress}
+                      </Text>
+                    </View>
+                    {pickupClock ? (
+                      <Text style={[styles.stopClockText, { color: theme.text.muted }]}>
+                        {pickupClock}
+                      </Text>
+                    ) : null}
+                  </View>
+
+                  <View style={styles.stopTimeRow}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.routeMicro, { color: theme.text.muted }]}>
+                        DESTINATION
+                      </Text>
+                      <Text style={[styles.routeAddrText, { color: theme.text.primary }]}>
+                        {trip.dropoffAddress}
+                      </Text>
+                    </View>
+                    {dropoffClock ? (
+                      <Text style={[styles.stopClockText, { color: theme.text.muted }]}>
+                        {dropoffClock}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              </View>
+
+              {/* Duration & Distance Row */}
+              <View style={[styles.metricsRow, { borderTopColor: theme.border.subtle }]}>
+                <View style={styles.metricItem}>
+                  <Clock size={17} color={theme.text.muted} />
+                  <View>
+                    <Text style={[styles.metricLabel, { color: theme.text.muted }]}>Duration</Text>
+                    <Text style={[styles.metricVal, { color: theme.text.primary }]}>
+                      {durationMin} min
+                    </Text>
+                  </View>
+                </View>
+                <View style={styles.metricItem}>
+                  <Route size={17} color={theme.text.muted} />
+                  <View>
+                    <Text style={[styles.metricLabel, { color: theme.text.muted }]}>Distance</Text>
+                    <Text style={[styles.metricVal, { color: theme.text.primary }]}>
+                      {distKm} km
+                    </Text>
+                  </View>
                 </View>
               </View>
             </View>
-          </View>
 
-          {/* Itemized Financial Breakdown */}
-          <View
-            style={[
-              styles.receiptCard,
-              { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, gap: 9 }
-            ]}
-          >
-            {perspective === "DRIVER" ? (
-              <>
-                <View style={styles.finRow}>
-                  <Text style={[styles.finLabel, { color: theme.text.secondary }]}>Gross Fare</Text>
-                  <Text style={[styles.finVal, { color: theme.text.primary }]}>
-                    {formatNgnFromKobo(grossFareKobo)}
-                  </Text>
-                </View>
-                <View style={styles.finRow}>
-                  <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
-                    Platform Commission{" "}
-                    {trip.appliedCommissionBps != null
-                      ? `(${formatCommissionPercent(trip.appliedCommissionBps)})`
-                      : ""}
-                  </Text>
-                  <Text style={[styles.finVal, { color: theme.semantic.warningText }]}>
-                    -{formatNgnFromKobo(commissionKobo)}
-                  </Text>
-                </View>
-                <View style={styles.finRow}>
-                  <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
-                    Lagos State Road Levy
-                  </Text>
-                  <Text style={[styles.finVal, { color: theme.text.muted }]}>
-                    -{formatNgnFromKobo(stateLevyKobo)}
-                  </Text>
-                </View>
-                <View style={[styles.finTotalRow, { borderTopColor: theme.border.subtle }]}>
-                  <Text style={[styles.finTotalLabel, { color: theme.text.primary }]}>
-                    Your Net Earnings
-                  </Text>
-                  <Text
-                    style={[
-                      styles.finTotalVal,
-                      {
-                        color: cancelled ? theme.semantic.dangerText : theme.semantic.successText
-                      }
-                    ]}
+            {/* Interactive Driver Card + Rating (Rider Perspective) */}
+            {perspective === "RIDER" && trip.driverSummary ? (
+              <View
+                style={[
+                  styles.receiptCard,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, gap: 12 }
+                ]}
+              >
+                <View style={styles.driverDetailRow}>
+                  <Pressable
+                    onPress={() => onInspectDriver?.(trip.driverSummary!)}
+                    style={styles.driverIdentityPress}
                   >
-                    {formatNgnFromKobo(driverNetKobo)}
-                  </Text>
+                    {trip.driverSummary.avatarUrl ? (
+                      <Image
+                        source={{ uri: trip.driverSummary.avatarUrl }}
+                        style={[styles.driverPhoto, { borderColor: theme.brand.velocitySky }]}
+                      />
+                    ) : (
+                      <View
+                        style={[styles.driverPhotoFallback, { backgroundColor: theme.brand.primary }]}
+                      >
+                        <Text style={styles.driverPhotoInitial}>
+                          {trip.driverSummary.fullName.slice(0, 1).toUpperCase()}
+                        </Text>
+                      </View>
+                    )}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text
+                        style={[styles.driverCardName, { color: theme.text.primary }]}
+                        numberOfLines={1}
+                      >
+                        {trip.driverSummary.fullName}
+                      </Text>
+                      <Text
+                        style={[styles.driverCardVeh, { color: theme.text.muted }]}
+                        numberOfLines={2}
+                      >
+                        {trip.driverSummary.vehicleSummary}
+                        {trip.driverSummary.plateNumber
+                          ? `, ${trip.driverSummary.plateNumber}`
+                          : ""}
+                      </Text>
+                    </View>
+                  </Pressable>
+
+                  {trip.driverSummary.phoneE164 ? (
+                    <RyvvPressableScale
+                      scaleTo={0.9}
+                      onPress={() =>
+                        void Linking.openURL(`tel:${trip.driverSummary!.phoneE164}`).catch(
+                          () => undefined
+                        )
+                      }
+                      accessibilityLabel={`Call ${trip.driverSummary.fullName}`}
+                      style={[
+                        styles.driverCallCircle,
+                        { backgroundColor: theme.bg.canvas, borderColor: theme.border.subtle }
+                      ]}
+                    >
+                      <Phone size={18} color={theme.text.primary} />
+                    </RyvvPressableScale>
+                  ) : null}
                 </View>
-              </>
-            ) : (
-              <>
-                <View style={styles.finRow}>
-                  <Text style={[styles.finLabel, { color: theme.text.secondary }]}>Agreed Fare</Text>
-                  <Text style={[styles.finVal, { color: theme.text.primary }]}>
-                    {formatNgnFromKobo(grossFareKobo)}
-                  </Text>
-                </View>
-                {bookingFeeKobo > 0 ? (
-                  <View style={styles.finRow}>
-                    <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
-                      Digital Payment Fee
+
+                {trip.myRating ? (
+                  <View style={[styles.ratedRow, { borderTopColor: theme.border.subtle }]}>
+                    <Text style={[styles.ratedLabel, { color: theme.text.secondary }]}>
+                      You rated:
                     </Text>
-                    <Text style={[styles.finVal, { color: theme.text.muted }]}>
-                      +{formatNgnFromKobo(bookingFeeKobo)}
+                    <View style={{ flexDirection: "row", gap: 5 }}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star
+                          key={n}
+                          size={19}
+                          color={n <= trip.myRating!.stars ? "#F59E0B" : theme.border.strong}
+                          fill={n <= trip.myRating!.stars ? "#F59E0B" : "transparent"}
+                        />
+                      ))}
+                    </View>
+                  </View>
+                ) : trip.status === "COMPLETED" && onRateTrip ? (
+                  <Pressable
+                    onPress={() => onRateTrip(trip)}
+                    style={[styles.ratedRow, { borderTopColor: theme.border.subtle }]}
+                  >
+                    <Text style={[styles.rateLinkText, { color: theme.text.brandAccent }]}>
+                      Tap to rate {trip.driverSummary.fullName}
+                    </Text>
+                    <View style={{ flexDirection: "row", gap: 4 }}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star key={n} size={17} color={theme.border.strong} />
+                      ))}
+                    </View>
+                  </Pressable>
+                ) : null}
+              </View>
+            ) : null}
+
+            {/* 4 Circular Quick Actions (Rider Perspective) */}
+            {perspective === "RIDER" ? (
+              <View
+                style={[
+                  styles.receiptCard,
+                  styles.quickActionsBar,
+                  { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle }
+                ]}
+              >
+                <RyvvPressableScale
+                  scaleTo={0.93}
+                  onPress={() => void handleShareReceipt()}
+                  style={styles.quickActionCol}
+                >
+                  <View style={[styles.quickActionCircle, { backgroundColor: theme.bg.canvas }]}>
+                    <FileText size={20} color={theme.text.primary} />
+                  </View>
+                  <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>
+                    Receipt
+                  </Text>
+                </RyvvPressableScale>
+
+                <RyvvPressableScale
+                  scaleTo={0.93}
+                  onPress={() => onOpenSupport?.(trip)}
+                  style={styles.quickActionCol}
+                >
+                  <View style={[styles.quickActionCircle, { backgroundColor: theme.bg.canvas }]}>
+                    <Headphones size={20} color={theme.text.primary} />
+                  </View>
+                  <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>
+                    Support
+                  </Text>
+                </RyvvPressableScale>
+
+                <RyvvPressableScale
+                  scaleTo={0.93}
+                  onPress={() => onRepeatRide?.(trip)}
+                  style={styles.quickActionCol}
+                >
+                  <View style={[styles.quickActionCircle, { backgroundColor: theme.bg.canvas }]}>
+                    <RotateCcw size={20} color={theme.brand.velocitySky} />
+                  </View>
+                  <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>
+                    Repeat{"\n"}ride
+                  </Text>
+                </RyvvPressableScale>
+
+                <RyvvPressableScale
+                  scaleTo={0.93}
+                  onPress={() => onReturnRoute?.(trip)}
+                  style={styles.quickActionCol}
+                >
+                  <View style={[styles.quickActionCircle, { backgroundColor: theme.bg.canvas }]}>
+                    <ArrowLeftRight size={20} color={theme.brand.velocitySky} />
+                  </View>
+                  <Text style={[styles.quickActionLabel, { color: theme.text.primary }]}>
+                    Return{"\n"}route
+                  </Text>
+                </RyvvPressableScale>
+              </View>
+            ) : null}
+
+            {/* Itemized Financial Breakdown */}
+            <View
+              style={[
+                styles.receiptCard,
+                { backgroundColor: theme.bg.surface, borderColor: theme.border.subtle, gap: 9 }
+              ]}
+            >
+              {perspective === "DRIVER" ? (
+                <>
+                  <View style={styles.finRow}>
+                    <Text style={[styles.finLabel, { color: theme.text.secondary }]}>Gross Fare</Text>
+                    <Text style={[styles.finVal, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(grossFareKobo)}
                     </Text>
                   </View>
-                ) : null}
-                <View style={[styles.finTotalRow, { borderTopColor: theme.border.subtle }]}>
-                  <Text style={[styles.finTotalLabel, { color: theme.text.primary }]}>
-                    Total Paid
-                  </Text>
-                  <Text style={[styles.finTotalVal, { color: theme.text.primary }]}>
-                    {formatNgnFromKobo(riderTotalKobo)}
-                  </Text>
-                </View>
-              </>
-            )}
-          </View>
+                  <View style={styles.finRow}>
+                    <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
+                      Platform Commission{" "}
+                      {trip.appliedCommissionBps != null
+                        ? `(${formatCommissionPercent(trip.appliedCommissionBps)})`
+                        : ""}
+                    </Text>
+                    <Text style={[styles.finVal, { color: theme.semantic.warningText }]}>
+                      -{formatNgnFromKobo(commissionKobo)}
+                    </Text>
+                  </View>
+                  <View style={styles.finRow}>
+                    <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
+                      Lagos State Road Levy
+                    </Text>
+                    <Text style={[styles.finVal, { color: theme.text.muted }]}>
+                      -{formatNgnFromKobo(stateLevyKobo)}
+                    </Text>
+                  </View>
+                  <View style={[styles.finTotalRow, { borderTopColor: theme.border.subtle }]}>
+                    <Text style={[styles.finTotalLabel, { color: theme.text.primary }]}>
+                      Your Net Earnings
+                    </Text>
+                    <Text
+                      style={[
+                        styles.finTotalVal,
+                        {
+                          color: cancelled ? theme.semantic.dangerText : theme.semantic.successText
+                        }
+                      ]}
+                    >
+                      {formatNgnFromKobo(driverNetKobo)}
+                    </Text>
+                  </View>
+                </>
+              ) : (
+                <>
+                  <Text style={[styles.paidHeading, { color: theme.text.primary }]}>I paid</Text>
+                  <View style={styles.finRow}>
+                    <Text style={[styles.finLabel, { color: theme.text.secondary }]}>Fare</Text>
+                    <Text style={[styles.finVal, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(grossFareKobo)}
+                    </Text>
+                  </View>
+                  {bookingFeeKobo > 0 ? (
+                    <View style={styles.finRow}>
+                      <Text style={[styles.finLabel, { color: theme.text.secondary }]}>
+                        Digital Payment Fee
+                      </Text>
+                      <Text style={[styles.finVal, { color: theme.text.muted }]}>
+                        +{formatNgnFromKobo(bookingFeeKobo)}
+                      </Text>
+                    </View>
+                  ) : null}
+                  <View style={[styles.finTotalRow, { borderTopColor: theme.border.subtle }]}>
+                    <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                      <Text style={[styles.finTotalLabel, { color: theme.text.primary }]}>
+                        Total paid
+                      </Text>
+                      <RyvvBadge
+                        label={trip.paymentMethod === "CARD" ? "Paystack" : "Cash"}
+                        tone="brand"
+                      />
+                    </View>
+                    <Text style={[styles.finTotalVal, { color: theme.text.primary }]}>
+                      {formatNgnFromKobo(riderTotalKobo)}
+                    </Text>
+                  </View>
+                </>
+              )}
+            </View>
 
-          {onPrimaryAction && primaryActionLabel ? (
-            <RyvvButton label={primaryActionLabel} onPress={onPrimaryAction} />
-          ) : (
-            <RyvvButton label="Done" onPress={onClose} />
-          )}
+            {/* Remove From History (Rider) or Primary Action */}
+            {perspective === "RIDER" && onRemoveFromHistory ? (
+              <RyvvPressableScale
+                scaleTo={0.97}
+                disabled={removing}
+                onPress={handleConfirmRemove}
+                style={[
+                  styles.removeHistoryBtn,
+                  {
+                    backgroundColor: theme.bg.surface,
+                    borderColor: theme.border.subtle,
+                    opacity: removing ? 0.5 : 1
+                  }
+                ]}
+              >
+                <Trash2 size={17} color={theme.semantic.dangerText} />
+                <Text style={[styles.removeHistoryText, { color: theme.semantic.dangerText }]}>
+                  {removing ? "Removing..." : "Remove from history"}
+                </Text>
+              </RyvvPressableScale>
+            ) : onPrimaryAction && primaryActionLabel ? (
+              <RyvvButton label={primaryActionLabel} onPress={onPrimaryAction} />
+            ) : (
+              <RyvvButton label="Done" onPress={onClose} />
+            )}
+          </ScrollView>
         </RyvvSwipeDownSheet>
       </View>
     </Modal>
@@ -878,7 +1390,7 @@ const styles = StyleSheet.create({
   handleRow: { alignItems: "center", paddingTop: 10, paddingBottom: 4 },
   handle: { width: 42, height: 4, borderRadius: 2 },
   chatSheet: {
-    height: "78%",
+    height: "82%",
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
@@ -912,8 +1424,45 @@ const styles = StyleSheet.create({
     borderWidth: 1.5
   },
   chatAvatarInitial: { color: "#FFFFFF", fontSize: 16, fontWeight: "800" },
-  privacyRow: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 2 },
-  privacyText: { fontSize: 12, fontWeight: "600" },
+  headerCallBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  privacyText: { fontSize: 12.5, fontWeight: "600", marginTop: 1 },
+  safetyNoticeCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginHorizontal: 14,
+    marginTop: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10
+  },
+  safetyShieldDot: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  safetyNoticeText: {
+    flex: 1,
+    fontSize: 12.5,
+    lineHeight: 17.5,
+    fontWeight: "500"
+  },
+  dateDividerText: {
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+    marginVertical: 6
+  },
   eyebrow: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1.2 },
   sheetTitle: { fontSize: 18.5, fontWeight: "800", letterSpacing: -0.3 },
   closeCircle: {
@@ -928,11 +1477,38 @@ const styles = StyleSheet.create({
   emptyChatWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 24, gap: 6 },
   emptyChatTitle: { fontSize: 16, fontWeight: "800" },
   emptyChat: { textAlign: "center", fontSize: 13.5, lineHeight: 20 },
-  bubble: { maxWidth: "80%", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
+  bubble: { maxWidth: "82%", borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
   bubbleMine: { alignSelf: "flex-end", borderBottomRightRadius: 6 },
   bubbleOther: { alignSelf: "flex-start", borderBottomLeftRadius: 6, borderWidth: 1 },
   bubbleText: { fontSize: 14.5, lineHeight: 20, fontWeight: "500" },
-  bubbleTime: { fontSize: 10.5, marginTop: 4, alignSelf: "flex-end" },
+  bubbleFootRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: 5,
+    marginTop: 4
+  },
+  autoTag: { fontSize: 10.5, fontWeight: "700" },
+  bubbleTime: { fontSize: 10.5 },
+  callBubble: {
+    width: "76%",
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  callBubbleTitle: { fontSize: 14.5, fontWeight: "800" },
+  callBubbleMetaRow: { flexDirection: "row", alignItems: "center", gap: 4 },
+  callBubbleTime: { fontSize: 12, fontWeight: "600" },
+  callBubbleIconCircle: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center"
+  },
   bottomTray: {
     flexShrink: 0,
     borderTopWidth: StyleSheet.hairlineWidth,
@@ -978,6 +1554,120 @@ const styles = StyleSheet.create({
     width: "100%",
     alignSelf: "center"
   },
+  detailSheet: {
+    maxHeight: "90%",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingHorizontal: 18,
+    paddingBottom: 24,
+    maxWidth: 560,
+    width: "100%",
+    alignSelf: "center"
+  },
+  detailHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingBottom: 12,
+    gap: 8
+  },
+  detailDateTitle: { fontSize: 17, fontWeight: "900", letterSpacing: -0.3 },
+  detailDateSub: { fontSize: 12, fontWeight: "600", marginTop: 1 },
+  detailScrollBody: { gap: 12, paddingBottom: 14 },
+  miniMapBox: {
+    borderRadius: 16,
+    overflow: "hidden"
+  },
+  tierStatusRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10
+  },
+  tierHeading: { fontSize: 19, fontWeight: "900", letterSpacing: -0.3 },
+  tierSub: { fontSize: 13, fontWeight: "600", marginTop: 1 },
+  stopTimeRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 8
+  },
+  stopClockText: { fontSize: 12.5, fontWeight: "700", marginTop: 14 },
+  metricsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 12
+  },
+  metricItem: { flexDirection: "row", alignItems: "center", gap: 9, flex: 1 },
+  metricLabel: { fontSize: 11.5, fontWeight: "600" },
+  metricVal: { fontSize: 15, fontWeight: "800", marginTop: 1 },
+  driverDetailRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10
+  },
+  driverIdentityPress: { flexDirection: "row", alignItems: "center", gap: 12, flex: 1, minWidth: 0 },
+  driverPhoto: { width: 48, height: 48, borderRadius: 24, borderWidth: 2 },
+  driverPhotoFallback: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  driverPhotoInitial: { color: "#FFFFFF", fontSize: 19, fontWeight: "900" },
+  driverCardName: { fontSize: 16, fontWeight: "800" },
+  driverCardVeh: { fontSize: 13, marginTop: 2, lineHeight: 18 },
+  driverCallCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  ratedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 11
+  },
+  ratedLabel: { fontSize: 14, fontWeight: "700" },
+  rateLinkText: { fontSize: 14, fontWeight: "800" },
+  quickActionsBar: {
+    flexDirection: "row",
+    justifyContent: "space-around",
+    alignItems: "flex-start",
+    paddingVertical: 16
+  },
+  quickActionCol: { alignItems: "center", gap: 7, width: 72 },
+  quickActionCircle: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  quickActionLabel: {
+    fontSize: 12,
+    fontWeight: "700",
+    textAlign: "center",
+    lineHeight: 16
+  },
+  paidHeading: { fontSize: 16, fontWeight: "900", marginBottom: 2 },
+  removeHistoryBtn: {
+    minHeight: 50,
+    borderRadius: 18,
+    borderWidth: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8
+  },
+  removeHistoryText: { fontSize: 15, fontWeight: "800" },
   ratingHead: {
     flexDirection: "row",
     alignItems: "flex-start",
@@ -1020,9 +1710,8 @@ const styles = StyleSheet.create({
     paddingVertical: 14
   },
   reasonText: { fontSize: 14.5, fontWeight: "700" },
-  receiptRef: { fontSize: 11.5, fontWeight: "700", letterSpacing: 0.6 },
   receiptCard: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 15
   },

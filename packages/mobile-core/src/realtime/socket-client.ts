@@ -2,7 +2,9 @@ import { io, type Socket } from "socket.io-client";
 import type {
   ClientToServerEvents,
   DriverLocationPing,
-  ServerToClientEvents
+  RiderLocationSharePayload,
+  ServerToClientEvents,
+  TripCallSignalPayload
 } from "@ryvv/shared";
 
 export type RyvvSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -97,6 +99,18 @@ export class RyvvSocketClient {
   emitLocationPing(ping: DriverLocationPing): boolean {
     if (!this.socket?.connected) return false;
     this.socket.emit("driver:location:ping", ping);
+    return true;
+  }
+
+  emitRiderLocation(payload: RiderLocationSharePayload): boolean {
+    if (!this.socket?.connected) return false;
+    this.socket.emit("trip:rider:location", payload);
+    return true;
+  }
+
+  emitCallSignal(payload: TripCallSignalPayload): boolean {
+    if (!this.socket?.connected) return false;
+    this.socket.emit("trip:call:signal", payload);
     return true;
   }
 }

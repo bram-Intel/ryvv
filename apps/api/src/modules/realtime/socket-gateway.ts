@@ -303,6 +303,85 @@ export function createRealtimeGateway(params: {
         });
       }
     });
+
+    // Live pickup location sharing from Rider -> assigned Driver (toggleable by rider anytime)
+    socket.on("trip:rider:location", async (payload) => {
+      if (!payload?.tripId) return;
+      const [trip] = await params.db
+        .select({
+          id: trips.id,
+          riderId: trips.riderId,
+          driverId: trips.driverId,
+          status: trips.status
+        })
+        .from(trips)
+        .where(eq(trips.id, payload.tripId))
+        .limit(1);
+
+      if (!trip || trip.riderId !== authUser.sub || !trip.driverId) return;
+      if (!["ACCEPTED", "DRIVER_ARRIVED", "IN_PROGRESS"].includes(trip.status)) return;
+
+      const [drv] = await params.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+
+      if (drv?.userId) {
+        io.to(`user:${drv.userId}`).to(`trip:${trip.id}`).emit("trip:rider:location", {
+          tripId: trip.id,
+          sharing: Boolean(payload.sharing),
+          location: payload.sharing ? payload.location : undefined,
+          timestampMs: payload.timestampMs ?? Date.now()
+        });
+      }
+    });
+
+    // Private in-trip voice call signaling (RINGING / ACCEPTED / DECLINED / ENDED)
+    socket.on("trip:call:signal", async (payload) => {
+      if (!payload?.tripId || !payload?.callId || !payload?.signal) return;
+      const [trip] = await params.db
+        .select({
+          id: trips.id,
+          riderId: trips.riderId,
+          driverId: trips.driverId
+        })
+        .from(trips)
+        .where(eq(trips.id, payload.tripId))
+        .limit(1);
+
+      if (!trip || !trip.driverId) return;
+
+      const [drv] = await params.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      const driverUserId = drv?.userId ?? null;
+      if (!driverUserId) return;
+
+      const isRider = authUser.sub === trip.riderId;
+      const isDriver = authUser.sub === driverUserId;
+      if (!isRider && !isDriver) return;
+
+      const [sender] = await params.db
+        .select({ fullName: users.fullName, avatarUrl: users.avatarUrl })
+        .from(users)
+        .where(eq(users.id, authUser.sub))
+        .limit(1);
+
+      const targetUserId = isRider ? driverUserId : trip.riderId;
+      io.to(`user:${targetUserId}`).emit("trip:call:signal", {
+        tripId: trip.id,
+        callId: payload.callId,
+        signal: payload.signal,
+        fromUserId: authUser.sub,
+        fromRole: isRider ? "RIDER" : "DRIVER",
+        fromName: sender?.fullName ?? (isRider ? "RYVV Rider" : "RYVV Driver"),
+        fromAvatarUrl: sender?.avatarUrl ?? null,
+        timestampMs: Date.now()
+      });
+    });
   });
 
   return {

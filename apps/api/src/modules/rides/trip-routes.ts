@@ -425,6 +425,75 @@ export function registerTripRoutes(
     }
   );
 
+  /** POST /v1/trips/:tripId/call-log — Log outgoing/incoming/missed call event in chat timeline */
+  app.post(
+    "/v1/trips/:tripId/call-log",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      const body = z
+        .object({
+          kind: z.enum(["CALL_OUTGOING", "CALL_INCOMING", "CALL_MISSED"]),
+          label: z.string().max(120).optional()
+        })
+        .safeParse(request.body ?? {});
+      if (!params.success || !body.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid call log payload." } });
+      }
+      try {
+        const result = await tripService.logTripCallEvent(
+          request.authUser!.sub,
+          request.authUser!.role,
+          params.data.tripId,
+          body.data.kind,
+          body.data.label
+        );
+        return reply.code(201).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** DELETE /v1/trips/:tripId/history — Soft-hide trip from rider's personal history */
+  app.delete(
+    "/v1/trips/:tripId/history",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid tripId." } });
+      }
+      try {
+        const result = await tripService.hideTripFromRiderHistory(
+          request.authUser!.sub,
+          params.data.tripId
+        );
+        return reply.code(200).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** GET /v1/drivers/:driverId/trust-profile — Public Driver Trust Profile, KYC verifications & compliments */
+  app.get(
+    "/v1/drivers/:driverId/trust-profile",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ driverId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid driverId." } });
+      }
+      try {
+        const profile = await tripService.getDriverTrustProfile(params.data.driverId);
+        return reply.code(200).send(profile);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
   /** POST /v1/trips/:tripId/rate — Two-way 1–5 star trip rating + feedback tags */
   app.post(
     "/v1/trips/:tripId/rate",

@@ -1,13 +1,14 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Linking, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { ArrowLeft, X } from "lucide-react-native";
+import { ArrowLeft, Trash2, X } from "lucide-react-native";
 import { RYVV_RADII } from "@ryvv/ui-tokens";
 import {
   AccidentGuideBadge,
   DriverVerifyBadge,
   LiveShareBadge,
+  loadEmergencyContacts,
   PrivacyPinBadge,
   RyvvButton,
   RyvvEmergencyContactsIcon,
@@ -17,7 +18,9 @@ import {
   RyvvSosBeaconIcon,
   RyvvSupportIcon,
   SafetyShieldBadge,
-  useRyvvTheme
+  saveEmergencyContacts,
+  useRyvvTheme,
+  type RyvvEmergencyContact
 } from "@ryvv/mobile-core";
 
 export default function RiderSafetyHubScreen() {
@@ -26,7 +29,34 @@ export default function RiderSafetyHubScreen() {
   const [contactsModal, setContactsModal] = useState(false);
   const [contactName, setContactName] = useState("");
   const [contactPhone, setContactPhone] = useState("");
-  const [savedContact, setSavedContact] = useState<{ name: string; phone: string } | null>(null);
+  const [contacts, setContacts] = useState<RyvvEmergencyContact[]>([]);
+
+  useEffect(() => {
+    void loadEmergencyContacts().then(setContacts);
+  }, []);
+
+  const handleSaveContact = async () => {
+    if (!contactName.trim() || !contactPhone.trim()) return;
+    const next: RyvvEmergencyContact[] = [
+      {
+        id: `${Date.now()}`,
+        name: contactName.trim(),
+        phone: contactPhone.trim()
+      },
+      ...contacts
+    ].slice(0, 5);
+    setContacts(next);
+    await saveEmergencyContacts(next);
+    setContactName("");
+    setContactPhone("");
+    setContactsModal(false);
+  };
+
+  const handleDeleteContact = async (id: string) => {
+    const next = contacts.filter((c) => c.id !== id);
+    setContacts(next);
+    await saveEmergencyContacts(next);
+  };
 
   const protectionTiles = [
     {
@@ -109,7 +139,9 @@ export default function RiderSafetyHubScreen() {
                 Emergency contacts
               </Text>
               <Text style={[styles.topTileSub, { color: theme.text.muted }]}>
-                {savedContact ? "1 contact saved" : "Add trusted family"}
+                {contacts.length > 0
+                  ? `${contacts.length} contact${contacts.length === 1 ? "" : "s"} saved`
+                  : "Add trusted family"}
               </Text>
             </View>
           </RyvvPressableScale>
@@ -143,19 +175,40 @@ export default function RiderSafetyHubScreen() {
           </RyvvPressableScale>
         </RyvvFadeSlide>
 
-        {savedContact ? (
-          <View
-            style={[
-              styles.savedBox,
-              { backgroundColor: theme.bg.subtleTint, borderColor: theme.border.brand }
-            ]}
-          >
-            <Text style={[styles.savedTitle, { color: theme.text.primary }]}>
-              Trusted contact: {savedContact.name}
-            </Text>
-            <Text style={[styles.savedPhone, { color: theme.text.secondary }]}>
-              {savedContact.phone}
-            </Text>
+        {contacts.length > 0 ? (
+          <View style={{ gap: 8 }}>
+            {contacts.map((c) => (
+              <View
+                key={c.id}
+                style={[
+                  styles.savedBox,
+                  {
+                    backgroundColor: theme.bg.subtleTint,
+                    borderColor: theme.border.brand,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10
+                  }
+                ]}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.savedTitle, { color: theme.text.primary }]}>
+                    Trusted contact: {c.name}
+                  </Text>
+                  <Text style={[styles.savedPhone, { color: theme.text.secondary }]}>
+                    {c.phone}
+                  </Text>
+                </View>
+                <Pressable
+                  onPress={() => void handleDeleteContact(c.id)}
+                  hitSlop={8}
+                  accessibilityLabel={`Remove ${c.name}`}
+                >
+                  <Trash2 size={17} color={theme.semantic.dangerText} />
+                </Pressable>
+              </View>
+            ))}
           </View>
         ) : null}
 
@@ -231,10 +284,7 @@ export default function RiderSafetyHubScreen() {
             <RyvvButton
               label="Save trusted contact"
               disabled={!contactName.trim() || !contactPhone.trim()}
-              onPress={() => {
-                setSavedContact({ name: contactName.trim(), phone: contactPhone.trim() });
-                setContactsModal(false);
-              }}
+              onPress={() => void handleSaveContact()}
             />
           </View>
         </View>

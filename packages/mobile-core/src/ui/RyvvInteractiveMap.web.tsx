@@ -13,10 +13,14 @@ export function RyvvInteractiveMap({
   pickup,
   dropoff,
   driverCoords,
+  riderLiveCoords,
+  walkingDistanceMeters,
   showPickupCallout = true,
+  compactPreview = false,
   onPressPickupCallout,
   onPressRecenter,
   topLeftSlot,
+  rightFloatingSlot,
   height = "full",
   bottomOverlayInset = 0
 }: RyvvInteractiveMapProps) {
@@ -75,11 +79,16 @@ export function RyvvInteractiveMap({
         {driverCoords ? (
           <Circle cx="186" cy="158" r="8" fill={theme.brand.velocitySky} stroke="#FFFFFF" strokeWidth="3" />
         ) : null}
+
+        {/* Live shared rider beacon */}
+        {riderLiveCoords ? (
+          <Circle cx="102" cy="214" r="7" fill="#38BDF8" stroke="#FFFFFF" strokeWidth="2.5" />
+        ) : null}
       </Svg>
 
-      {topLeftSlot ? <View style={styles.topLeft}>{topLeftSlot}</View> : null}
+      {!compactPreview && topLeftSlot ? <View style={styles.topLeft}>{topLeftSlot}</View> : null}
 
-      {showPickupCallout ? (
+      {!compactPreview && showPickupCallout ? (
         <View pointerEvents="box-none" style={styles.calloutCenter}>
           <Pressable
             onPress={onPressPickupCallout}
@@ -102,21 +111,54 @@ export function RyvvInteractiveMap({
         </View>
       ) : null}
 
-      <Pressable
-        onPress={onPressRecenter}
-        accessibilityRole="button"
-        accessibilityLabel="Center map on pickup location"
-        style={[
-          styles.recenterFab,
-          {
-            bottom: Math.max(20, bottomOverlayInset + 16),
-            backgroundColor: isDark ? "rgba(16, 27, 51, 0.95)" : "#FFFFFF",
-            borderColor: theme.border.subtle
-          }
-        ]}
-      >
-        <Navigation size={18} color={theme.brand.primary} />
-      </Pressable>
+      {!compactPreview && typeof walkingDistanceMeters === "number" && walkingDistanceMeters >= 35 ? (
+        <View
+          pointerEvents="none"
+          style={[styles.walkBadgeWrap, { top: showPickupCallout ? 72 : 16 }]}
+        >
+          <View
+            style={[
+              styles.walkBadge,
+              {
+                backgroundColor: isDark ? "rgba(10, 18, 36, 0.94)" : "rgba(255, 255, 255, 0.96)",
+                borderColor: theme.border.brand
+              }
+            ]}
+          >
+            <Text style={[styles.walkText, { color: theme.text.primary }]}>
+              {walkingDistanceMeters >= 1000
+                ? `${(walkingDistanceMeters / 1000).toFixed(1)} km to pickup`
+                : `${Math.round(walkingDistanceMeters)} m to pickup`}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
+      {!compactPreview ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.rightControlsCol,
+            { bottom: Math.max(20, bottomOverlayInset + 16) }
+          ]}
+        >
+          {rightFloatingSlot}
+          <Pressable
+            onPress={onPressRecenter}
+            accessibilityRole="button"
+            accessibilityLabel="Center map on pickup location"
+            style={[
+              styles.recenterFabInline,
+              {
+                backgroundColor: isDark ? "rgba(16, 27, 51, 0.95)" : "#FFFFFF",
+                borderColor: theme.border.subtle
+              }
+            ]}
+          >
+            <Navigation size={18} color={theme.brand.primary} />
+          </Pressable>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -145,10 +187,28 @@ const styles = StyleSheet.create({
   },
   calloutLabel: { fontSize: 11, fontWeight: "600" },
   calloutValue: { fontSize: 13, fontWeight: "800", marginTop: 1 },
-  recenterFab: {
+  walkBadgeWrap: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    alignItems: "center",
+    zIndex: 9
+  },
+  walkBadge: {
+    borderRadius: 20,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 6
+  },
+  walkText: { fontSize: 12, fontWeight: "800" },
+  rightControlsCol: {
     position: "absolute",
     right: 16,
-    bottom: 20,
+    alignItems: "flex-end",
+    gap: 10,
+    zIndex: 12
+  },
+  recenterFabInline: {
     width: 46,
     height: 46,
     borderRadius: 23,

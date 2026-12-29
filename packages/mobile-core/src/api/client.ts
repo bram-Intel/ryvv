@@ -98,12 +98,25 @@ export interface TripEstimateResponse {
   estimates: CategoryFareEstimate[];
 }
 
+export interface TripHistoryDriverSummary {
+  driverId: string;
+  fullName: string;
+  avatarUrl?: string | null;
+  phoneE164?: string | null;
+  ratingAvg: number;
+  completedTripsCount: number;
+  vehicleSummary: string;
+  plateNumber: string | null;
+}
+
 export interface TripRecord {
   id: string;
   riderId: string;
   driverId: string | null;
   zoneId: string;
   categoryId: string;
+  categoryCode?: string;
+  categoryName?: string;
   status: TripStatus;
   pricingMode: ResolvedTripPricingMode;
   paymentMethod: "CASH" | "WALLET" | "CARD";
@@ -115,6 +128,7 @@ export interface TripRecord {
   dropoffAddress: string;
   estimatedDistanceM: number;
   estimatedDurationS: number;
+  actualDurationS?: number;
   recommendedFareKobo: number;
   proposedFareKobo: number;
   agreedFareKobo: number | null;
@@ -126,7 +140,40 @@ export interface TripRecord {
   driverNetKobo?: number | null;
   pickupPin: string | null;
   version: number;
+  startedAt?: string | null;
+  completedAt?: string | null;
   createdAt: string;
+  driverSummary?: TripHistoryDriverSummary | null;
+  myRating?: {
+    stars: number;
+    tags: string[];
+    comment: string | null;
+  } | null;
+}
+
+export interface DriverTrustProfile {
+  driverId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  completedTripsCount: number;
+  ratingAvg: number;
+  ratingCount: number;
+  memberSinceIso: string;
+  vehicleSummary: string;
+  plateNumber: string | null;
+  verifications: Array<{
+    code: string;
+    title: string;
+    description: string;
+    verified: boolean;
+  }>;
+  compliments: Array<{ tag: string; count: number }>;
+  recentReviews: Array<{
+    id: string;
+    stars: number;
+    comment: string;
+    createdAtIso: string;
+  }>;
 }
 
 export interface TripOfferRecord {
@@ -678,6 +725,27 @@ export class RyvvMobileApiClient {
       method: "POST",
       body: { body }
     });
+  }
+
+  logTripCall(
+    tripId: string,
+    kind: "CALL_OUTGOING" | "CALL_INCOMING" | "CALL_MISSED",
+    label?: string
+  ) {
+    return this.request<{ message: TripChatMessagePayload }>(`/v1/trips/${tripId}/call-log`, {
+      method: "POST",
+      body: label ? { kind, label } : { kind }
+    });
+  }
+
+  hideTripFromHistory(tripId: string) {
+    return this.request<{ hidden: boolean; tripId: string }>(`/v1/trips/${tripId}/history`, {
+      method: "DELETE"
+    });
+  }
+
+  getDriverTrustProfile(driverId: string) {
+    return this.request<DriverTrustProfile>(`/v1/drivers/${driverId}/trust-profile`);
   }
 
   rateTrip(tripId: string, payload: { stars: number; tags?: string[]; comment?: string }) {

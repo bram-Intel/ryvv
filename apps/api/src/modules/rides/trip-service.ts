@@ -3,10 +3,12 @@ import {
   and,
   asc,
   desc,
+  driverDocuments,
   driverProfiles,
   eq,
   inArray,
   incidents,
+  isNull,
   serviceZones,
   sql,
   tripEvents,
@@ -972,6 +974,13 @@ export class TripService {
           updatedAtIso: updatedTrip.updatedAt.toISOString()
         });
 
+        // Insert polite opening auto-greeting into trip chat so rider & driver can confirm landmarks fast
+        if (driverRow?.userId) {
+          void this.insertAutoGreeting(updatedTrip.id, riderId, driverRow.userId).catch(
+            () => undefined
+          );
+        }
+
         return { trip: updatedTrip };
       });
     } catch (err) {
@@ -1138,6 +1147,10 @@ export class TripService {
           pickupPin: updatedTrip.pickupPin ?? undefined,
           updatedAtIso: updatedTrip.updatedAt.toISOString()
         });
+
+        void this.insertAutoGreeting(updatedTrip.id, updatedTrip.riderId, driverUserId).catch(
+          () => undefined
+        );
 
         return { trip: updatedTrip };
       });
@@ -1969,6 +1982,7 @@ export class TripService {
         tripId: tripMessages.tripId,
         senderUserId: tripMessages.senderUserId,
         senderRole: tripMessages.senderRole,
+        messageType: tripMessages.messageType,
         body: tripMessages.body,
         createdAt: tripMessages.createdAt,
         senderName: users.fullName
@@ -1986,10 +2000,112 @@ export class TripService {
         senderUserId: r.senderUserId,
         senderRole: r.senderRole === "FINANCE" ? ("ADMIN" as const) : r.senderRole,
         senderName: r.senderName ?? (r.senderRole === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+        messageType: (r.messageType || "TEXT") as TripChatMessagePayload["messageType"],
         body: r.body,
         createdAtIso: r.createdAt.toISOString()
       }))
     };
+  }
+
+  /** Helper: automatically inserts an opening greeting from the matched driver into trip chat */
+  private async insertAutoGreeting(tripId: string, riderId: string, driverUserId: string) {
+    const [drvUser] = await this.db
+      .select({ fullName: users.fullName })
+      .from(users)
+      .where(eq(users.id, driverUserId))
+      .limit(1);
+
+    const [saved] = await this.db
+      .insert(tripMessages)
+      .values({
+        tripId,
+        senderUserId: driverUserId,
+        senderRole: "DRIVER",
+        messageType: "AUTO",
+        body: "I'm on my way! Is your pickup address correct?"
+      })
+      .returning();
+
+    if (!saved) return;
+    this.realtime.emitTripChatMessage(tripId, riderId, driverUserId, {
+      id: saved.id,
+      tripId,
+      senderUserId: driverUserId,
+      senderRole: "DRIVER",
+      senderName: drvUser?.fullName ?? "RYVV Driver",
+      messageType: "AUTO",
+      body: saved.body,
+      createdAtIso: saved.createdAt.toISOString()
+    });
+  }
+
+  /** Persists a structured call log event (Outgoing / Incoming / Missed) inside the trip chat timeline */
+  async logTripCallEvent(
+    userId: string,
+    role: UserRole,
+    tripId: string,
+    kind: "CALL_OUTGOING" | "CALL_INCOMING" | "CALL_MISSED",
+    label?: string
+  ) {
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, driverId: trips.driverId })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+
+    let driverUserId: string | null = null;
+    if (trip.driverId) {
+      const [drv] = await this.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      driverUserId = drv?.userId ?? null;
+    }
+
+    const allowed = userId === trip.riderId || (driverUserId && userId === driverUserId);
+    if (!allowed) {
+      throw new TripDomainError(403, "FORBIDDEN", "Not authorized for this trip.");
+    }
+
+    const defaultBody =
+      kind === "CALL_MISSED"
+        ? "Missed call"
+        : kind === "CALL_INCOMING"
+          ? "Incoming call"
+          : "Voice call";
+
+    const [[sender], [saved]] = await Promise.all([
+      this.db.select({ fullName: users.fullName }).from(users).where(eq(users.id, userId)).limit(1),
+      this.db
+        .insert(tripMessages)
+        .values({
+          tripId: trip.id,
+          senderUserId: userId,
+          senderRole: role,
+          messageType: kind,
+          body: (label?.trim() || defaultBody).slice(0, 120)
+        })
+        .returning()
+    ]);
+
+    const payload: TripChatMessagePayload = {
+      id: saved!.id,
+      tripId: trip.id,
+      senderUserId: userId,
+      senderRole: role === "FINANCE" ? "ADMIN" : role,
+      senderName: sender?.fullName ?? (role === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+      messageType: kind,
+      body: saved!.body,
+      createdAtIso: saved!.createdAt.toISOString()
+    };
+
+    this.realtime.emitTripChatMessage(trip.id, trip.riderId, driverUserId, payload);
+    return { message: payload };
   }
 
   /** Persists and broadcasts an in-trip masked chat message */
@@ -2047,6 +2163,7 @@ export class TripService {
       senderUserId: userId,
       senderRole: role === "FINANCE" ? "ADMIN" : role,
       senderName: sender?.fullName ?? (role === "DRIVER" ? "RYVV Driver" : "RYVV Rider"),
+      messageType: "TEXT",
       body: saved!.body,
       createdAtIso: saved!.createdAt.toISOString()
     };
@@ -2157,8 +2274,9 @@ export class TripService {
     return { rating: rating!, updatedDriverRatingAvg };
   }
 
-  /** Returns recent completed, cancelled, or active trip history for Rider or Driver */
+  /** Returns recent completed, cancelled, or active trip history enriched with driver, rating & timestamps */
   async getTripHistoryForUser(userId: string, role: UserRole, limit = 25) {
+    let rows: Array<typeof trips.$inferSelect>;
     if (role === "DRIVER") {
       const [driver] = await this.db
         .select({ id: driverProfiles.id })
@@ -2167,22 +2285,290 @@ export class TripService {
         .limit(1);
 
       if (!driver) return { trips: [] };
-      const rows = await this.db
+      rows = await this.db
         .select()
         .from(trips)
         .where(eq(trips.driverId, driver.id))
         .orderBy(desc(trips.createdAt))
         .limit(limit);
-      return { trips: rows };
+    } else {
+      rows = await this.db
+        .select()
+        .from(trips)
+        .where(and(eq(trips.riderId, userId), isNull(trips.riderHiddenAt)))
+        .orderBy(desc(trips.createdAt))
+        .limit(limit);
     }
 
-    const rows = await this.db
-      .select()
+    if (rows.length === 0) return { trips: [] };
+
+    const tripIds = rows.map((r) => r.id);
+    const driverIds = Array.from(
+      new Set(rows.map((r) => r.driverId).filter((id): id is string => Boolean(id)))
+    );
+    const categoryIds = Array.from(new Set(rows.map((r) => r.categoryId)));
+
+    const [catRows, myRatingsRows, drvRows, vehRows] = await Promise.all([
+      this.db
+        .select({ id: vehicleCategories.id, code: vehicleCategories.code, name: vehicleCategories.name })
+        .from(vehicleCategories)
+        .where(inArray(vehicleCategories.id, categoryIds)),
+      this.db
+        .select({
+          tripId: tripRatings.tripId,
+          stars: tripRatings.stars,
+          tags: tripRatings.tags,
+          comment: tripRatings.comment
+        })
+        .from(tripRatings)
+        .where(and(inArray(tripRatings.tripId, tripIds), eq(tripRatings.raterUserId, userId))),
+      driverIds.length > 0
+        ? this.db
+            .select({
+              driverId: driverProfiles.id,
+              ratingAvg: driverProfiles.ratingAvg,
+              completedTripsCount: driverProfiles.completedTripsCount,
+              fullName: users.fullName,
+              avatarUrl: users.avatarUrl,
+              phoneE164: users.phoneE164
+            })
+            .from(driverProfiles)
+            .innerJoin(users, eq(driverProfiles.userId, users.id))
+            .where(inArray(driverProfiles.id, driverIds))
+        : Promise.resolve([]),
+      driverIds.length > 0
+        ? this.db
+            .select({
+              driverId: vehicles.driverId,
+              make: vehicles.make,
+              model: vehicles.model,
+              color: vehicles.color,
+              plateNumber: vehicles.plateNumber
+            })
+            .from(vehicles)
+            .where(and(inArray(vehicles.driverId, driverIds), eq(vehicles.isPrimary, true)))
+        : Promise.resolve([])
+    ]);
+
+    const catMap = new Map(catRows.map((c) => [c.id, c]));
+    const ratingMap = new Map(myRatingsRows.map((r) => [r.tripId, r]));
+    const drvMap = new Map(drvRows.map((d) => [d.driverId, d]));
+    const vehMap = new Map(vehRows.map((v) => [v.driverId, v]));
+
+    return {
+      trips: rows.map((t) => {
+        const cat = catMap.get(t.categoryId);
+        const drv = t.driverId ? drvMap.get(t.driverId) : undefined;
+        const veh = t.driverId ? vehMap.get(t.driverId) : undefined;
+        const rating = ratingMap.get(t.id);
+        const actualDurationS =
+          t.startedAt && t.completedAt
+            ? Math.max(60, Math.round((t.completedAt.getTime() - t.startedAt.getTime()) / 1000))
+            : t.estimatedDurationS;
+
+        return {
+          ...t,
+          categoryCode: cat?.code ?? "GO",
+          categoryName: cat?.name ?? "RYVV Go",
+          actualDurationS,
+          driverSummary: drv
+            ? {
+                driverId: drv.driverId,
+                fullName: drv.fullName ?? "RYVV Driver",
+                avatarUrl: this.resolveAvatarUrl(drv.avatarUrl),
+                phoneE164: drv.phoneE164,
+                ratingAvg: Number(drv.ratingAvg),
+                completedTripsCount: drv.completedTripsCount,
+                vehicleSummary: veh
+                  ? `${veh.color} ${veh.make} ${veh.model}`
+                  : "Verified RYVV Partner",
+                plateNumber: veh?.plateNumber ?? null
+              }
+            : null,
+          myRating: rating
+            ? {
+                stars: rating.stars,
+                tags: rating.tags ?? [],
+                comment: rating.comment
+              }
+            : null
+        };
+      })
+    };
+  }
+
+  /** Soft-hides a completed/cancelled trip from the rider's history list (preserves audit & accounting records) */
+  async hideTripFromRiderHistory(riderId: string, tripId: string) {
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, status: trips.status })
       .from(trips)
-      .where(eq(trips.riderId, userId))
-      .orderBy(desc(trips.createdAt))
-      .limit(limit);
-    return { trips: rows };
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip || trip.riderId !== riderId) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+    if (ACTIVE_TRIP_STATES.has(trip.status)) {
+      throw new TripDomainError(
+        409,
+        "TRIP_STILL_ACTIVE",
+        "Active trips cannot be removed from history."
+      );
+    }
+
+    await this.db
+      .update(trips)
+      .set({ riderHiddenAt: new Date(), updatedAt: new Date() })
+      .where(eq(trips.id, tripId));
+
+    return { hidden: true, tripId };
+  }
+
+  /** Public Driver Trust Profile: verified KYC badges, real stats, compliments & recent rider reviews */
+  async getDriverTrustProfile(driverId: string) {
+    const [drv] = await this.db
+      .select({
+        id: driverProfiles.id,
+        userId: driverProfiles.userId,
+        status: driverProfiles.status,
+        ratingAvg: driverProfiles.ratingAvg,
+        ratingCount: driverProfiles.ratingCount,
+        completedTripsCount: driverProfiles.completedTripsCount,
+        approvedAt: driverProfiles.approvedAt,
+        createdAt: driverProfiles.createdAt,
+        fullName: users.fullName,
+        avatarUrl: users.avatarUrl
+      })
+      .from(driverProfiles)
+      .innerJoin(users, eq(driverProfiles.userId, users.id))
+      .where(eq(driverProfiles.id, driverId))
+      .limit(1);
+
+    if (!drv) {
+      throw new TripDomainError(404, "DRIVER_NOT_FOUND", "Driver profile not found.");
+    }
+
+    const [[veh], docs, ratingsRows] = await Promise.all([
+      this.db
+        .select({
+          make: vehicles.make,
+          model: vehicles.model,
+          year: vehicles.year,
+          color: vehicles.color,
+          plateNumber: vehicles.plateNumber
+        })
+        .from(vehicles)
+        .where(and(eq(vehicles.driverId, drv.id), eq(vehicles.isPrimary, true)))
+        .limit(1),
+      this.db
+        .select({
+          docType: driverDocuments.docType,
+          status: driverDocuments.status,
+          reviewedAt: driverDocuments.reviewedAt
+        })
+        .from(driverDocuments)
+        .where(eq(driverDocuments.driverId, drv.id)),
+      this.db
+        .select({
+          id: tripRatings.id,
+          stars: tripRatings.stars,
+          tags: tripRatings.tags,
+          comment: tripRatings.comment,
+          createdAt: tripRatings.createdAt
+        })
+        .from(tripRatings)
+        .where(and(eq(tripRatings.ratedUserId, drv.userId), eq(tripRatings.raterRole, "RIDER")))
+        .orderBy(desc(tripRatings.createdAt))
+        .limit(100)
+    ]);
+
+    const approvedDocTypes = new Set(
+      docs.filter((d) => d.status === "APPROVED").map((d) => d.docType.toUpperCase())
+    );
+
+    const isDriverApproved = drv.status === "APPROVED";
+    const verifications: Array<{
+      code: string;
+      title: string;
+      description: string;
+      verified: boolean;
+    }> = [
+      {
+        code: "DRIVERS_LICENSE",
+        title: "Driver's licence validated",
+        description: "Government-issued Nigerian driver's licence verified and checked for validity.",
+        verified: isDriverApproved || approvedDocTypes.has("DRIVERS_LICENSE")
+      },
+      {
+        code: "PHOTOCONTROL",
+        title: "Identity & photocontrol completed",
+        description: "Driver's live photo and vehicle match our registered Lagos safety profile.",
+        verified:
+          isDriverApproved ||
+          approvedDocTypes.has("SELFIE_LIVENESS") ||
+          approvedDocTypes.has("NIN_SLIP")
+      },
+      {
+        code: "VEHICLE_REGISTRATION",
+        title: "Vehicle registration certificate",
+        description: "Vehicle ownership, plate registration, and roadworthiness meet RYVV standards.",
+        verified:
+          isDriverApproved ||
+          approvedDocTypes.has("VEHICLE_LICENSE") ||
+          approvedDocTypes.has("ROADWORTHINESS")
+      },
+      {
+        code: "INSURANCE_AND_LAGOS",
+        title: "Insurance & Lagos compliance",
+        description: "Active motor insurance and Lagos state e-hailing driver verification on file.",
+        verified:
+          isDriverApproved ||
+          approvedDocTypes.has("INSURANCE_CERT") ||
+          approvedDocTypes.has("LASRRA_ID") ||
+          approvedDocTypes.has("HACKNEY_PERMIT")
+      }
+    ];
+
+    const tagCounts = new Map<string, number>();
+    for (const r of ratingsRows) {
+      for (const t of r.tags ?? []) {
+        const clean = String(t).trim();
+        if (!clean) continue;
+        tagCounts.set(clean, (tagCounts.get(clean) ?? 0) + 1);
+      }
+    }
+
+    const compliments = Array.from(tagCounts.entries())
+      .map(([tag, count]) => ({ tag, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 6);
+
+    const recentReviews = ratingsRows
+      .filter((r) => Boolean(r.comment && r.comment.trim().length > 0))
+      .slice(0, 5)
+      .map((r) => ({
+        id: r.id,
+        stars: r.stars,
+        comment: r.comment!.trim(),
+        createdAtIso: r.createdAt.toISOString()
+      }));
+
+    return {
+      driverId: drv.id,
+      fullName: drv.fullName ?? "RYVV Driver",
+      avatarUrl: this.resolveAvatarUrl(drv.avatarUrl),
+      completedTripsCount: drv.completedTripsCount,
+      ratingAvg: ratingsRows.length > 0 ? Number(drv.ratingAvg) : 0,
+      ratingCount: ratingsRows.length,
+      memberSinceIso: (drv.approvedAt ?? drv.createdAt).toISOString(),
+      vehicleSummary: veh
+        ? `${veh.color} ${veh.make} ${veh.model} (${veh.year})`
+        : "Verified RYVV Vehicle",
+      plateNumber: veh?.plateNumber ?? null,
+      verifications,
+      compliments,
+      recentReviews
+    };
   }
 
   /** SOS Panic Alert — logs high-severity safety incident + audit record */

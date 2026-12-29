@@ -32,13 +32,17 @@ import {
   formatNgnFromKobo,
   type DriverEarningsBreakdown,
   type ResolvedTripPricingMode,
+  type RiderLocationSharePayload,
+  type TripCallSignalPayload,
   type TripStateUpdatePayload
 } from "@ryvv/shared";
 import {
+  createIdempotencyKey,
   RyvvApiError,
   RyvvBadge,
   RyvvButton,
   RyvvChatIcon,
+  RyvvContactOptionsModal,
   RyvvFadeSlide,
   RyvvIconBadge,
   RyvvInteractiveMap,
@@ -52,8 +56,10 @@ import {
   RyvvSosBeaconIcon,
   RyvvSteeringIcon,
   RyvvTripChatModal,
+  RyvvVoiceCallModal,
   useRyvvAuth,
   useRyvvTheme,
+  type ActiveCallPhase,
   type DriverMeResponse,
   type TripRecord
 } from "@ryvv/mobile-core";
@@ -99,6 +105,25 @@ export default function DriverDispatchScreen() {
     lng: 3.4723
   });
   const [chatOpen, setChatOpen] = useState(false);
+  const [contactModalOpen, setContactModalOpen] = useState(false);
+  const [riderLiveCoords, setRiderLiveCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [voiceCallState, setVoiceCallState] = useState<{
+    callId: string;
+    phase: ActiveCallPhase;
+    name: string;
+    avatarUrl?: string | null;
+  } | null>(null);
+  const activeTripRef = useRef<TripRecord | null>(null);
+  const riderSummaryRef = useRef<{ fullName: string; avatarUrl: string | null } | null>(null);
+  useEffect(() => {
+    activeTripRef.current = activeTrip;
+    if (!activeTrip || activeTrip.status === "IN_PROGRESS") {
+      setRiderLiveCoords(null);
+    }
+  }, [activeTrip]);
+  useEffect(() => {
+    riderSummaryRef.current = riderSummary;
+  }, [riderSummary]);
   const [pickupPinInput, setPickupPinInput] = useState("");
   const [breakdownExpanded, setBreakdownExpanded] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
@@ -336,14 +361,52 @@ export default function DriverDispatchScreen() {
       void loadDriverState();
     };
 
+    const onRiderLocation = (payload: RiderLocationSharePayload) => {
+      const current = activeTripRef.current;
+      if (!current || payload.tripId !== current.id) return;
+      if (payload.sharing && payload.location) {
+        setRiderLiveCoords(payload.location);
+      } else {
+        setRiderLiveCoords(null);
+      }
+    };
+
+    const onCallSignal = (payload: TripCallSignalPayload) => {
+      const current = activeTripRef.current;
+      if (!current || payload.tripId !== current.id) return;
+      if (payload.signal === "RINGING") {
+        if (Platform.OS !== "web") {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+            () => undefined
+          );
+        }
+        setVoiceCallState({
+          callId: payload.callId,
+          phase: "INCOMING_RINGING",
+          name: payload.fromName ?? riderSummaryRef.current?.fullName ?? "Passenger",
+          avatarUrl: payload.fromAvatarUrl ?? riderSummaryRef.current?.avatarUrl ?? null
+        });
+      } else if (payload.signal === "ACCEPTED") {
+        setVoiceCallState((prev) =>
+          prev && prev.callId === payload.callId ? { ...prev, phase: "CONNECTED" } : prev
+        );
+      } else if (payload.signal === "DECLINED" || payload.signal === "ENDED") {
+        setVoiceCallState((prev) => (prev && prev.callId === payload.callId ? null : prev));
+      }
+    };
+
     raw.on("driver:trip:request", onTripRequest);
     raw.on("trip:state:updated", onTripState);
     raw.on("trip:offer:rejected", onOfferRejected);
+    raw.on("trip:rider:location", onRiderLocation);
+    raw.on("trip:call:signal", onCallSignal);
 
     return () => {
       raw.off("driver:trip:request", onTripRequest);
       raw.off("trip:state:updated", onTripState);
       raw.off("trip:offer:rejected", onOfferRejected);
+      raw.off("trip:rider:location", onRiderLocation);
+      raw.off("trip:call:signal", onCallSignal);
     };
   }, [socket, socketConnected, loadDriverState]);
 
@@ -588,6 +651,12 @@ export default function DriverDispatchScreen() {
         <RyvvInteractiveMap
           bottomOverlayInset={sheetHeight}
           showPickupCallout={false}
+          riderLiveCoords={
+            activeTrip &&
+            (activeTrip.status === "ACCEPTED" || activeTrip.status === "DRIVER_ARRIVED")
+              ? riderLiveCoords
+              : null
+          }
           routeCoordinates={activeTrip && activeRoutePoints.length >= 2 ? activeRoutePoints : undefined}
           pickup={
             activeTrip
@@ -1327,7 +1396,71 @@ export default function DriverDispatchScreen() {
         counterpartyName={riderSummary?.fullName ?? "Passenger"}
         counterpartyAvatarUrl={riderSummary?.avatarUrl ?? null}
         role="DRIVER"
+        onPressCall={
+          activeTrip
+            ? () => {
+                setChatOpen(false);
+                setContactModalOpen(true);
+              }
+            : undefined
+        }
         onClose={() => setChatOpen(false)}
+      />
+
+      <RyvvContactOptionsModal
+        visible={contactModalOpen}
+        counterpartyName={riderSummary?.fullName ?? "Passenger"}
+        counterpartyRole="rider"
+        onSelectFreeCall={() => {
+          if (!activeTrip) return;
+          const callId = createIdempotencyKey();
+          setVoiceCallState({
+            callId,
+            phase: "OUTGOING_RINGING",
+            name: riderSummary?.fullName ?? "Passenger",
+            avatarUrl: riderSummary?.avatarUrl ?? null
+          });
+          socket.emitCallSignal({
+            tripId: activeTrip.id,
+            callId,
+            signal: "RINGING",
+            timestampMs: Date.now()
+          });
+          void api
+            .logTripCall(activeTrip.id, "CALL_OUTGOING", "Free private call")
+            .catch(() => undefined);
+        }}
+        onSelectRegularCall={() => undefined}
+        onClose={() => setContactModalOpen(false)}
+      />
+
+      <RyvvVoiceCallModal
+        visible={Boolean(voiceCallState)}
+        phase={voiceCallState?.phase ?? "OUTGOING_RINGING"}
+        counterpartyName={voiceCallState?.name ?? riderSummary?.fullName ?? "Passenger"}
+        counterpartySubtitle="Your passenger"
+        counterpartyAvatarUrl={voiceCallState?.avatarUrl ?? riderSummary?.avatarUrl ?? null}
+        onAccept={() => {
+          if (!activeTrip || !voiceCallState) return;
+          setVoiceCallState((prev) => (prev ? { ...prev, phase: "CONNECTED" } : null));
+          socket.emitCallSignal({
+            tripId: activeTrip.id,
+            callId: voiceCallState.callId,
+            signal: "ACCEPTED",
+            timestampMs: Date.now()
+          });
+        }}
+        onEnd={() => {
+          if (activeTrip && voiceCallState) {
+            socket.emitCallSignal({
+              tripId: activeTrip.id,
+              callId: voiceCallState.callId,
+              signal: voiceCallState.phase === "INCOMING_RINGING" ? "DECLINED" : "ENDED",
+              timestampMs: Date.now()
+            });
+          }
+          setVoiceCallState(null);
+        }}
       />
 
       <BackgroundLocationDisclosure

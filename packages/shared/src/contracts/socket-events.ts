@@ -50,14 +50,42 @@ export interface DriverLocationBroadcastPayload {
   timestampMs: number;
 }
 
+export type TripMessageType =
+  | "TEXT"
+  | "AUTO"
+  | "CALL_OUTGOING"
+  | "CALL_INCOMING"
+  | "CALL_MISSED";
+
 export interface TripChatMessagePayload {
   id: string;
   tripId: string;
   senderUserId: string;
   senderRole: "RIDER" | "DRIVER" | "ADMIN" | "OPS";
   senderName: string;
+  messageType?: TripMessageType;
   body: string;
   createdAtIso: string;
+}
+
+export interface RiderLocationSharePayload {
+  tripId: string;
+  sharing: boolean;
+  location?: GeoPoint;
+  timestampMs: number;
+}
+
+export type TripCallSignalKind = "RINGING" | "ACCEPTED" | "DECLINED" | "ENDED";
+
+export interface TripCallSignalPayload {
+  tripId: string;
+  callId: string;
+  signal: TripCallSignalKind;
+  fromUserId?: string;
+  fromRole?: "RIDER" | "DRIVER";
+  fromName?: string;
+  fromAvatarUrl?: string | null;
+  timestampMs: number;
 }
 
 /** Strictly typed Socket.IO events emitted by Mobile/Admin clients to API */
@@ -67,6 +95,8 @@ export interface ClientToServerEvents {
   "trip:room:join": (payload: { tripId: string }) => void;
   "trip:room:leave": (payload: { tripId: string }) => void;
   "trip:chat:send": (payload: { tripId: string; body: string }) => void;
+  "trip:rider:location": (payload: RiderLocationSharePayload) => void;
+  "trip:call:signal": (payload: TripCallSignalPayload) => void;
 }
 
 /** Strictly typed Socket.IO events pushed by API to Mobile/Admin clients */
@@ -81,6 +111,8 @@ export interface ServerToClientEvents {
     reason?: string;
   }) => void;
   "trip:driver:location": (payload: DriverLocationBroadcastPayload) => void;
+  "trip:rider:location": (payload: RiderLocationSharePayload) => void;
+  "trip:call:signal": (payload: TripCallSignalPayload) => void;
   "trip:chat:message": (payload: TripChatMessagePayload) => void;
   "driver:trip:request": (payload: {
     tripId: string;
