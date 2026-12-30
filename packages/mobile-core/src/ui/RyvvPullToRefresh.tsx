@@ -3,11 +3,11 @@ import {
   Animated,
   Dimensions,
   Easing,
-  PanResponder,
   Platform,
   ScrollView,
   StyleSheet,
   View,
+  type GestureResponderEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type StyleProp,
@@ -18,14 +18,15 @@ import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvVelocityMark } from "./RyvvIcons";
 
-const TRIGGER_THRESHOLD = 68;
+const TRIGGER_THRESHOLD = 64;
 const MAX_PULL = 112;
 const REST_REFRESH_HEIGHT = 64;
 
 /**
  * Antigravity-inspired elastic curved-horizon pull-to-refresh:
- * Dragging downward from the top bends a glowing horizon line upward while the
- * RYVV Velocity crest rises smoothly out of the peak with a crisp haptic click at threshold.
+ * Attaches touch tracking directly to ScrollView (bypassing Android's native
+ * requestDisallowInterceptTouchEvent block on scrollable screens like Rider Home),
+ * bending a glowing RYVV horizon line upward while the Velocity crest rises smoothly.
  */
 export function RyvvPullToRefreshScrollView({
   refreshing,
@@ -40,10 +41,11 @@ export function RyvvPullToRefreshScrollView({
 }) {
   const { theme, isDark } = useRyvvTheme();
   const [pullPx, setPullPx] = useState(0);
-  const [isPulling, setIsPulling] = useState(false);
   const [thresholdHit, setThresholdHit] = useState(false);
 
   const scrollOffsetY = useRef(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pullingRef = useRef(false);
   const pullAnim = useRef(new Animated.Value(0)).current;
   const breathAnim = useRef(new Animated.Value(0)).current;
   const thresholdHitRef = useRef(false);
@@ -55,7 +57,7 @@ export function RyvvPullToRefreshScrollView({
   onRefreshRef.current = onRefresh;
   isRefreshingRef.current = refreshing;
 
-  // Sync integer-quantized pullPx for the dynamic elastic SVG curve path (avoids sub-pixel re-render churn)
+  // Sync integer-quantized pullPx for the dynamic elastic SVG curve path
   useEffect(() => {
     const id = pullAnim.addListener(({ value }) => {
       const rounded = value < 0.75 ? 0 : Math.round(value);
@@ -67,7 +69,7 @@ export function RyvvPullToRefreshScrollView({
     return () => pullAnim.removeListener(id);
   }, [pullAnim]);
 
-  // Single-owner spring orchestration: never collides on fast 10ms LAN refreshes or initial mount
+  // Single-owner spring orchestration (never collides on fast LAN refreshes or initial mount)
   useEffect(() => {
     if (!hasMountedRef.current) {
       hasMountedRef.current = true;
@@ -115,103 +117,99 @@ export function RyvvPullToRefreshScrollView({
     }
   }, [breathAnim, pullAnim, refreshing]);
 
-  const shouldCapturePull = (dy: number, dx: number) => {
-    if (isRefreshingRef.current) return false;
-    return (
-      scrollOffsetY.current <= 2 &&
-      dy > 6 &&
-      Math.abs(dy) > Math.abs(dx) * 1.15
-    );
+  const finishPull = () => {
+    touchStartRef.current = null;
+    if (!pullingRef.current) return;
+    pullingRef.current = false;
+
+    if (thresholdHitRef.current) {
+      localHoldRef.current = true;
+      pullAnim.stopAnimation();
+      Animated.spring(pullAnim, {
+        toValue: REST_REFRESH_HEIGHT,
+        tension: 120,
+        friction: 15,
+        useNativeDriver: false
+      }).start();
+
+      // Smooth minimum 420ms dwell so fast 10ms LAN refreshes glide gracefully
+      const startedAt = Date.now();
+      void Promise.resolve(onRefreshRef.current()).finally(() => {
+        const elapsed = Date.now() - startedAt;
+        const remain = Math.max(0, 420 - elapsed);
+        setTimeout(() => {
+          localHoldRef.current = false;
+          if (!isRefreshingRef.current) {
+            breathAnim.setValue(0);
+            pullAnim.stopAnimation();
+            Animated.spring(pullAnim, {
+              toValue: 0,
+              tension: 140,
+              friction: 16,
+              useNativeDriver: false
+            }).start();
+            thresholdHitRef.current = false;
+            setThresholdHit(false);
+          }
+        }, remain);
+      });
+    } else {
+      pullAnim.stopAnimation();
+      Animated.spring(pullAnim, {
+        toValue: 0,
+        tension: 150,
+        friction: 16,
+        useNativeDriver: false
+      }).start();
+    }
   };
 
-  const panResponder = useRef(
-    PanResponder.create({
-      onMoveShouldSetPanResponderCapture: (_evt, gesture) =>
-        shouldCapturePull(gesture.dy, gesture.dx),
-      onMoveShouldSetPanResponder: (_evt, gesture) =>
-        shouldCapturePull(gesture.dy, gesture.dx),
-      onPanResponderGrant: () => {
-        setIsPulling(true);
-      },
-      // Prevent Android's child ScrollView from stealing our pull-down gesture mid-drag!
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderMove: (_evt, gesture) => {
-        if (gesture.dy <= 0) {
-          pullAnim.setValue(0);
-          return;
-        }
-        // Smooth elastic rubber-band resistance
-        const damped = Math.min(MAX_PULL, Math.pow(gesture.dy, 0.86) * 1.45);
-        pullAnim.setValue(damped);
+  const handleTouchStart = (e: GestureResponderEvent) => {
+    if (isRefreshingRef.current || localHoldRef.current) return;
+    const { pageX, pageY } = e.nativeEvent;
+    touchStartRef.current = { x: pageX, y: pageY };
+    pullingRef.current = false;
+  };
 
-        if (damped >= TRIGGER_THRESHOLD && !thresholdHitRef.current) {
-          thresholdHitRef.current = true;
-          setThresholdHit(true);
-          if (Platform.OS !== "web") {
-            void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
-          }
-        } else if (damped < TRIGGER_THRESHOLD && thresholdHitRef.current) {
-          thresholdHitRef.current = false;
-          setThresholdHit(false);
-        }
-      },
-      onPanResponderRelease: () => {
-        setIsPulling(false);
-        if (thresholdHitRef.current) {
-          localHoldRef.current = true;
-          pullAnim.stopAnimation();
-          Animated.spring(pullAnim, {
-            toValue: REST_REFRESH_HEIGHT,
-            tension: 120,
-            friction: 15,
-            useNativeDriver: false
-          }).start();
+  const handleTouchMove = (e: GestureResponderEvent) => {
+    if (isRefreshingRef.current || localHoldRef.current) return;
+    const start = touchStartRef.current;
+    if (!start) return;
 
-          // Guarantee a calm >=420ms dwell so fast 10ms LAN responses never snap-glitch the top header
-          const startedAt = Date.now();
-          void Promise.resolve(onRefreshRef.current()).finally(() => {
-            const elapsed = Date.now() - startedAt;
-            const remain = Math.max(0, 420 - elapsed);
-            setTimeout(() => {
-              localHoldRef.current = false;
-              if (!isRefreshingRef.current) {
-                breathAnim.setValue(0);
-                pullAnim.stopAnimation();
-                Animated.spring(pullAnim, {
-                  toValue: 0,
-                  tension: 140,
-                  friction: 16,
-                  useNativeDriver: false
-                }).start();
-                thresholdHitRef.current = false;
-                setThresholdHit(false);
-              }
-            }, remain);
-          });
-        } else {
-          pullAnim.stopAnimation();
-          Animated.spring(pullAnim, {
-            toValue: 0,
-            tension: 150,
-            friction: 16,
-            useNativeDriver: false
-          }).start();
-        }
-      },
-      onPanResponderTerminate: () => {
-        setIsPulling(false);
-        if (!isRefreshingRef.current) {
-          pullAnim.stopAnimation();
-          Animated.spring(pullAnim, {
-            toValue: 0,
-            tension: 150,
-            friction: 16,
-            useNativeDriver: false
-          }).start();
-        }
+    const dy = e.nativeEvent.pageY - start.y;
+    const dx = e.nativeEvent.pageX - start.x;
+
+    // Only engage pull-to-refresh when ScrollView is at the top and dragging downward
+    if (!pullingRef.current) {
+      if (scrollOffsetY.current > 2 || dy <= 8 || Math.abs(dy) < Math.abs(dx) * 1.1) {
+        return;
       }
-    })
-  ).current;
+      pullingRef.current = true;
+    }
+
+    if (dy <= 0) {
+      pullAnim.setValue(0);
+      if (thresholdHitRef.current) {
+        thresholdHitRef.current = false;
+        setThresholdHit(false);
+      }
+      return;
+    }
+
+    const damped = Math.min(MAX_PULL, Math.pow(dy, 0.86) * 1.5);
+    pullAnim.setValue(damped);
+
+    if (damped >= TRIGGER_THRESHOLD && !thresholdHitRef.current) {
+      thresholdHitRef.current = true;
+      setThresholdHit(true);
+      if (Platform.OS !== "web") {
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => undefined);
+      }
+    } else if (damped < TRIGGER_THRESHOLD && thresholdHitRef.current) {
+      thresholdHitRef.current = false;
+      setThresholdHit(false);
+    }
+  };
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollOffsetY.current = event.nativeEvent.contentOffset.y;
@@ -220,7 +218,6 @@ export function RyvvPullToRefreshScrollView({
   const screenWidth = Math.min(540, Dimensions.get("window").width);
   const progress = Math.min(1, pullPx / TRIGGER_THRESHOLD);
   const curveBaseY = Math.max(24, pullPx - 4);
-  // Antigravity-inspired smooth upward elastic peak in the center of the horizon line
   const peakLift = Math.min(28, progress * 24 + (refreshing ? 4 : 0));
   const curvePeakY = Math.max(4, curveBaseY - peakLift);
   const midX = screenWidth / 2;
@@ -235,26 +232,17 @@ export function RyvvPullToRefreshScrollView({
   const emblemOpacity = Math.min(1, progress * 1.35);
 
   return (
-    <View style={styles.root} {...panResponder.panHandlers}>
+    <View style={styles.root}>
       {/* Elastic Curved-Horizon Pull Header */}
       {pullPx > 1 ? (
-        <View
-          pointerEvents="none"
-          style={[
-            styles.pullHeader,
-            { height: pullPx }
-          ]}
-        >
-          {/* Rising RYVV Velocity Crest */}
+        <View pointerEvents="none" style={[styles.pullHeader, { height: pullPx }]}>
           <Animated.View
             style={[
               styles.emblemWrap,
               {
                 bottom: Math.max(8, peakLift - 4),
                 opacity: emblemOpacity,
-                transform: [
-                  { scale: refreshing ? breathScale : emblemScale }
-                ]
+                transform: [{ scale: refreshing ? breathScale : emblemScale }]
               }
             ]}
           >
@@ -270,12 +258,7 @@ export function RyvvPullToRefreshScrollView({
             />
           </Animated.View>
 
-          {/* Elastic Luminous Horizon Curve */}
-          <Svg
-            width={screenWidth}
-            height={Math.max(32, pullPx)}
-            style={styles.horizonSvg}
-          >
+          <Svg width={screenWidth} height={Math.max(32, pullPx)} style={styles.horizonSvg}>
             <Defs>
               <LinearGradient id="ryvvPullLine" x1="0" y1="0" x2="1" y2="0">
                 <Stop offset="0" stopColor={theme.brand.velocitySky} stopOpacity="0" />
@@ -310,7 +293,10 @@ export function RyvvPullToRefreshScrollView({
 
       <ScrollView
         onScroll={handleScroll}
-        scrollEnabled={!isPulling}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={finishPull}
+        onTouchCancel={finishPull}
         scrollEventThrottle={16}
         bounces={false}
         overScrollMode="never"
