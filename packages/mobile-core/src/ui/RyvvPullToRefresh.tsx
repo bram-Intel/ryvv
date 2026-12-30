@@ -18,10 +18,10 @@ import Svg, { Defs, LinearGradient, Path, Stop } from "react-native-svg";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvVelocityMark } from "./RyvvIcons";
 
-const TRIGGER_THRESHOLD = 62;
-const MAX_PULL = 112;
-const REST_REFRESH_HEIGHT = 64;
-const MIN_REFRESH_DWELL_MS = 450;
+const TRIGGER_THRESHOLD = 58;
+const MAX_PULL = 108;
+const REST_REFRESH_HEIGHT = 62;
+const MIN_REFRESH_DWELL_MS = 460;
 
 /**
  * Isolated memoized curved-horizon header.
@@ -132,10 +132,10 @@ const RyvvPullHorizonHeader = memo(function RyvvPullHorizonHeader({
 
 /**
  * Antigravity-inspired elastic curved-horizon pull-to-refresh:
- * - Uses native react-native-gesture-handler simultaneous Pan + Native ScrollView
- *   orchestration so Android ReactScrollView never cancels pulls on tall screens.
- * - Glides content via Animated.View translateY (zero layout reflow & zero child re-renders).
- * - Uses screen absoluteY coordinates (immune to transform feedback oscillation).
+ * - Keeps ScrollView 100% stationary so Android never inverts touch coordinates or scrolls mid-pull.
+ * - Translates inner content stage via Animated.View (zero layout reflow & zero child re-renders).
+ * - Uses asymptotic rubber-band resistance (slope < 0.65) and wide thumb-arc tolerance.
+ * - Seamlessly locks ScrollView at y=0 while pulling and transitions smoothly if started near top.
  */
 export function RyvvPullToRefreshScrollView({
   refreshing,
@@ -148,8 +148,10 @@ export function RyvvPullToRefreshScrollView({
   contentContainerStyle?: StyleProp<ViewStyle>;
   children: React.ReactNode;
 }) {
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const scrollOffsetY = useRef(0);
-  const startedAtTopRef = useRef(false);
+  const canPullRef = useRef(false);
+  const prevAbsYRef = useRef(0);
   const startAbsYRef = useRef(0);
   const pullingRef = useRef(false);
   const thresholdHitRef = useRef(false);
@@ -168,8 +170,10 @@ export function RyvvPullToRefreshScrollView({
   useEffect(() => {
     return () => {
       if (dwellTimerRef.current) clearTimeout(dwellTimerRef.current);
+      pullAnim.stopAnimation();
+      breathAnim.stopAnimation();
     };
-  }, []);
+  }, [breathAnim, pullAnim]);
 
   // Single-owner spring orchestration for refreshing state
   useEffect(() => {
@@ -231,56 +235,76 @@ export function RyvvPullToRefreshScrollView({
       thresholdHitRef.current = false;
     };
 
-    const nativeScroll = Gesture.Native();
+    const pinTop = () => {
+      if (scrollOffsetY.current > 0) {
+        scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+        scrollOffsetY.current = 0;
+      }
+    };
+
+    const nativeScroll = Gesture.Native().shouldCancelWhenOutside(false);
     const pan = Gesture.Pan()
       .runOnJS(true)
-      .activeOffsetY(8)
-      .failOffsetY(-8)
-      .failOffsetX([-18, 18])
+      .shouldCancelWhenOutside(false)
+      .activeOffsetY(6)
+      .failOffsetY(-16)
+      .failOffsetX([-90, 90])
       .simultaneousWithExternalGesture(nativeScroll)
       .onBegin((e) => {
         if (isRefreshingRef.current || localHoldRef.current) {
-          startedAtTopRef.current = false;
+          canPullRef.current = false;
           return;
         }
-        startedAtTopRef.current = scrollOffsetY.current <= 2;
+        // Allow smooth pull-to-refresh if starting at or very near the top of the page
+        canPullRef.current = scrollOffsetY.current <= 28;
+        prevAbsYRef.current = e.absoluteY;
         startAbsYRef.current = e.absoluteY;
         pullingRef.current = false;
         thresholdHitRef.current = false;
       })
       .onStart((e) => {
-        if (!startedAtTopRef.current || scrollOffsetY.current > 2) {
-          startedAtTopRef.current = false;
-          return;
+        if (!canPullRef.current) return;
+        prevAbsYRef.current = e.absoluteY;
+        if (scrollOffsetY.current <= 2) {
+          pullingRef.current = true;
+          startAbsYRef.current = e.absoluteY;
+          pinTop();
         }
-        // Anchor at activation point so the curved horizon glides out from 0px smoothly
-        startAbsYRef.current = e.absoluteY;
       })
       .onUpdate((e) => {
-        if (isRefreshingRef.current || localHoldRef.current || !startedAtTopRef.current) {
+        if (isRefreshingRef.current || localHoldRef.current || !canPullRef.current) {
           return;
         }
-        if (scrollOffsetY.current > 2) {
-          startedAtTopRef.current = false;
-          if (pullingRef.current) {
-            pullingRef.current = false;
-            thresholdHitRef.current = false;
-            pullAnim.setValue(0);
+
+        const stepY = e.absoluteY - prevAbsYRef.current;
+        prevAbsYRef.current = e.absoluteY;
+
+        if (!pullingRef.current) {
+          // Seamless continuous transition once ScrollView finishes the last few pixels to y=0
+          if (scrollOffsetY.current <= 2 && stepY > 0) {
+            pullingRef.current = true;
+            startAbsYRef.current = e.absoluteY;
+            pinTop();
           }
           return;
         }
 
         const dy = e.absoluteY - startAbsYRef.current;
         if (dy <= 0) {
-          if (pullingRef.current) {
-            pullAnim.setValue(0);
-            thresholdHitRef.current = false;
+          pullAnim.setValue(0);
+          thresholdHitRef.current = false;
+          if (dy < -12) {
+            // User reversed clearly upward to scroll down instead
+            pullingRef.current = false;
+            canPullRef.current = false;
           }
           return;
         }
 
-        pullingRef.current = true;
-        const damped = Math.min(MAX_PULL, Math.pow(dy, 0.85) * 1.65);
+        pinTop();
+
+        // True elastic rubber-band resistance (asymptotic to MAX_PULL, initial slope ~0.64)
+        const damped = MAX_PULL * (1 - Math.exp(-dy / 165));
         pullAnim.setValue(damped);
 
         if (damped >= TRIGGER_THRESHOLD && !thresholdHitRef.current) {
@@ -295,10 +319,14 @@ export function RyvvPullToRefreshScrollView({
       .onFinalize(() => {
         const wasPulling = pullingRef.current;
         const hitThreshold = thresholdHitRef.current;
-        startedAtTopRef.current = false;
+        canPullRef.current = false;
         pullingRef.current = false;
 
         if (!wasPulling) return;
+
+        // Guarantee zero post-pull scroll drift on lift-off
+        scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+        scrollOffsetY.current = 0;
 
         if (hitThreshold) {
           localHoldRef.current = true;
@@ -332,34 +360,48 @@ export function RyvvPullToRefreshScrollView({
   }, [breathAnim, pullAnim]);
 
   const handleScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    scrollOffsetY.current = event.nativeEvent.contentOffset.y;
+    const y = Math.max(0, event.nativeEvent.contentOffset.y);
+    if (pullingRef.current && y > 0) {
+      // Lock scroll position cleanly at 0 during active pull-to-refresh (zero hard snap!)
+      scrollViewRef.current?.scrollTo({ y: 0, animated: false });
+      scrollOffsetY.current = 0;
+      return;
+    }
+    scrollOffsetY.current = y;
   };
 
   return (
     <GestureDetector gesture={panGesture}>
       <View style={styles.root}>
-        {/* Behind/Above: Isolated Curved-Horizon Header (zero child re-renders) */}
+        {/* Top Overlay: Isolated Curved-Horizon Header (zero child re-renders) */}
         <RyvvPullHorizonHeader
           pullAnim={pullAnim}
           breathAnim={breathAnim}
           refreshing={refreshing}
         />
 
-        {/* Foreground: Smoothly translated ScrollView (zero layout reflow) */}
-        <Animated.View style={[styles.scrollStage, { transform: [{ translateY: pullAnim }] }]}>
-          <GestureDetector gesture={scrollGesture}>
-            <ScrollView
-              onScroll={handleScroll}
-              scrollEventThrottle={16}
-              bounces={false}
-              overScrollMode="never"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={contentContainerStyle}
+        {/* Stationary ScrollView: never shifts frame or inverts Android touch Y */}
+        <GestureDetector gesture={scrollGesture}>
+          <ScrollView
+            ref={scrollViewRef}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
+            bounces={false}
+            overScrollMode="never"
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.scrollOuter}
+          >
+            <Animated.View
+              style={[
+                styles.innerStage,
+                contentContainerStyle,
+                { transform: [{ translateY: pullAnim }] }
+              ]}
             >
               {children}
-            </ScrollView>
-          </GestureDetector>
-        </Animated.View>
+            </Animated.View>
+          </ScrollView>
+        </GestureDetector>
       </View>
     </GestureDetector>
   );
@@ -375,6 +417,7 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
+    zIndex: 10,
     width: "100%",
     maxWidth: 540,
     alignSelf: "center",
@@ -382,8 +425,11 @@ const styles = StyleSheet.create({
     justifyContent: "flex-end",
     overflow: "hidden"
   },
-  scrollStage: {
-    flex: 1
+  scrollOuter: {
+    flexGrow: 1
+  },
+  innerStage: {
+    flexGrow: 1
   },
   emblemWrap: {
     position: "absolute",
