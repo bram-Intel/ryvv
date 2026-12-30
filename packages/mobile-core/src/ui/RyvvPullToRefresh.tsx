@@ -40,6 +40,7 @@ export function RyvvPullToRefreshScrollView({
 }) {
   const { theme, isDark } = useRyvvTheme();
   const [pullPx, setPullPx] = useState(0);
+  const [isPulling, setIsPulling] = useState(false);
   const [thresholdHit, setThresholdHit] = useState(false);
 
   const scrollOffsetY = useRef(0);
@@ -118,8 +119,8 @@ export function RyvvPullToRefreshScrollView({
     if (isRefreshingRef.current) return false;
     return (
       scrollOffsetY.current <= 2 &&
-      dy > 10 &&
-      Math.abs(dy) > Math.abs(dx) * 1.4
+      dy > 6 &&
+      Math.abs(dy) > Math.abs(dx) * 1.15
     );
   };
 
@@ -129,6 +130,11 @@ export function RyvvPullToRefreshScrollView({
         shouldCapturePull(gesture.dy, gesture.dx),
       onMoveShouldSetPanResponder: (_evt, gesture) =>
         shouldCapturePull(gesture.dy, gesture.dx),
+      onPanResponderGrant: () => {
+        setIsPulling(true);
+      },
+      // Prevent Android's child ScrollView from stealing our pull-down gesture mid-drag!
+      onPanResponderTerminationRequest: () => false,
       onPanResponderMove: (_evt, gesture) => {
         if (gesture.dy <= 0) {
           pullAnim.setValue(0);
@@ -150,6 +156,7 @@ export function RyvvPullToRefreshScrollView({
         }
       },
       onPanResponderRelease: () => {
+        setIsPulling(false);
         if (thresholdHitRef.current) {
           localHoldRef.current = true;
           pullAnim.stopAnimation();
@@ -192,7 +199,9 @@ export function RyvvPullToRefreshScrollView({
         }
       },
       onPanResponderTerminate: () => {
+        setIsPulling(false);
         if (!isRefreshingRef.current) {
+          pullAnim.stopAnimation();
           Animated.spring(pullAnim, {
             toValue: 0,
             tension: 150,
@@ -301,6 +310,7 @@ export function RyvvPullToRefreshScrollView({
 
       <ScrollView
         onScroll={handleScroll}
+        scrollEnabled={!isPulling}
         scrollEventThrottle={16}
         bounces={false}
         overScrollMode="never"

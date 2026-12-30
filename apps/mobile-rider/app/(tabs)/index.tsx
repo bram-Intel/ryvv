@@ -392,6 +392,7 @@ export default function RiderHomeHubScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   scroll: {
+    flexGrow: 1,
     paddingHorizontal: 18,
     paddingTop: 12,
     paddingBottom: 28,
