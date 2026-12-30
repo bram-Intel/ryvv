@@ -79,6 +79,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       db: dbConn.db,
       jwtService,
       geoService,
+      storageService,
       corsOrigin: env.CORS_ORIGIN
     });
 

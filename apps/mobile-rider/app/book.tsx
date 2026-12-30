@@ -367,11 +367,15 @@ export default function RiderMapBookingScreen() {
       const currentTrip = activeTripRef.current;
       if (!currentTrip || payload.tripId !== currentTrip.id) return;
       if (payload.signal === "RINGING") {
+        const validPayloadAvatar =
+          payload.fromAvatarUrl && /^https?:\/\//i.test(payload.fromAvatarUrl)
+            ? payload.fromAvatarUrl
+            : null;
         setVoiceCallState({
           callId: payload.callId,
           phase: "INCOMING_RINGING",
           name: payload.fromName ?? assignedDriverRef.current?.fullName ?? "RYVV Driver",
-          avatarUrl: payload.fromAvatarUrl ?? assignedDriverRef.current?.avatarUrl ?? null
+          avatarUrl: validPayloadAvatar ?? assignedDriverRef.current?.avatarUrl ?? null
         });
       } else if (payload.signal === "ACCEPTED") {
         setVoiceCallState((prev) =>

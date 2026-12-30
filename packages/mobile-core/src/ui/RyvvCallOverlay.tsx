@@ -136,7 +136,12 @@ export function RyvvVoiceCallModal({
   const [speaker, setSpeaker] = useState(false);
   const [muted, setMuted] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [avatarFailed, setAvatarFailed] = useState(false);
   const pulse = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [counterpartyAvatarUrl, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -198,8 +203,12 @@ export function RyvvVoiceCallModal({
               ]}
             />
             <View style={[styles.avatarInnerRing, { borderColor: theme.brand.velocitySky }]}>
-              {counterpartyAvatarUrl ? (
-                <Image source={{ uri: counterpartyAvatarUrl }} style={styles.callAvatarImg} />
+              {counterpartyAvatarUrl && /^https?:\/\//i.test(counterpartyAvatarUrl) && !avatarFailed ? (
+                <Image
+                  source={{ uri: counterpartyAvatarUrl }}
+                  style={styles.callAvatarImg}
+                  onError={() => setAvatarFailed(true)}
+                />
               ) : (
                 <View style={[styles.callAvatarFallback, { backgroundColor: theme.brand.primary }]}>
                   <Text style={styles.callAvatarInitial}>

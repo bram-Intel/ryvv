@@ -23,6 +23,7 @@ import {
 } from "@ryvv/shared";
 import type { Redis } from "ioredis";
 import { Server as SocketIOServer } from "socket.io";
+import type { R2StorageService } from "../drivers/storage-service.js";
 import type { GeoMatchingService } from "../geo/geo-service.js";
 import type { AccessTokenClaims, JwtService } from "../identity/jwt.js";
 
@@ -65,6 +66,7 @@ export function createRealtimeGateway(params: {
   db: RyvvDatabase;
   jwtService: JwtService;
   geoService: GeoMatchingService;
+  storageService?: R2StorageService;
   corsOrigin: string;
 }): RealtimeGateway {
   const pubClient = params.redis.duplicate();
@@ -370,6 +372,15 @@ export function createRealtimeGateway(params: {
         .where(eq(users.id, authUser.sub))
         .limit(1);
 
+      const rawAvatar = sender?.avatarUrl?.trim() || null;
+      const resolvedAvatarUrl = !rawAvatar
+        ? null
+        : /^https?:\/\//i.test(rawAvatar)
+          ? rawAvatar
+          : params.storageService
+            ? params.storageService.createKycPresignedRead(rawAvatar, 3600).viewUrl
+            : null;
+
       const targetUserId = isRider ? driverUserId : trip.riderId;
       io.to(`user:${targetUserId}`).emit("trip:call:signal", {
         tripId: trip.id,
@@ -378,7 +389,7 @@ export function createRealtimeGateway(params: {
         fromUserId: authUser.sub,
         fromRole: isRider ? "RIDER" : "DRIVER",
         fromName: sender?.fullName ?? (isRider ? "RYVV Rider" : "RYVV Driver"),
-        fromAvatarUrl: sender?.avatarUrl ?? null,
+        fromAvatarUrl: resolvedAvatarUrl,
         timestampMs: Date.now()
       });
     });
