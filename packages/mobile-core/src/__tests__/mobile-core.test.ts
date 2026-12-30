@@ -124,4 +124,62 @@ describe("@ryvv/mobile-core", () => {
       RyvvApiError
     );
   });
+
+  it("coalesces concurrent identical GET calls into a single upstream request (O(1) single-flight)", async () => {
+    let calls = 0;
+    const mockFetch = vi.fn(async () => {
+      calls++;
+      await new Promise((r) => setTimeout(r, 25));
+      return new Response(JSON.stringify({ activeTrip: null }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new RyvvMobileApiClient({
+      baseUrl: "http://127.0.0.1:4000",
+      fetchImpl: mockFetch,
+      getSession: () => null,
+      onSessionRotated: () => undefined,
+      onSessionRevoked: () => undefined
+    });
+
+    const res = await Promise.all([
+      client.getActiveTrip(),
+      client.getActiveTrip(),
+      client.getActiveTrip(),
+      client.getActiveTrip(),
+      client.getActiveTrip()
+    ]);
+
+    expect(calls).toBe(1);
+    expect(res).toHaveLength(5);
+    expect(res.every((r) => r.activeTrip === null)).toBe(true);
+  });
+
+  it("automatically retries transient 502/504 errors on idempotent trip transitions", async () => {
+    let attempts = 0;
+    const mockFetch = vi.fn(async () => {
+      attempts++;
+      if (attempts === 1) {
+        return new Response("Bad Gateway", { status: 502 });
+      }
+      return new Response(JSON.stringify({ trip: { id: "trip-1", status: "COMPLETED" } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }) as unknown as typeof fetch;
+
+    const client = new RyvvMobileApiClient({
+      baseUrl: "http://127.0.0.1:4000",
+      fetchImpl: mockFetch,
+      getSession: () => null,
+      onSessionRotated: () => undefined,
+      onSessionRevoked: () => undefined
+    });
+
+    const res = await client.completeTrip("11111111-1111-4111-8111-111111111111");
+    expect(attempts).toBe(2);
+    expect(res.trip.status).toBe("COMPLETED");
+  });
 });

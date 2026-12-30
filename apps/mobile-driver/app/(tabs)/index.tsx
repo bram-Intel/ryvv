@@ -140,19 +140,8 @@ export default function DriverDispatchScreen() {
     }
   };
 
-  const loadDriverState = useCallback(async () => {
-    try {
-      const me = await api.getDriverProfile();
-      setProfile(me);
-      setNeedsOnboarding(false);
-      setIsOnline(me.driver.isOnline);
-    } catch (err) {
-      if (err instanceof RyvvApiError && err.code === "DRIVER_PROFILE_NOT_FOUND") {
-        setNeedsOnboarding(true);
-        setProfile(null);
-      }
-    }
-
+  /** Fast single-RTT active trip sync (used on Socket.IO ACCEPTED / transitions — skips redundant /drivers/me!) */
+  const syncActiveTripOnly = useCallback(async () => {
     try {
       const active = await api.getActiveTrip();
       setActiveTrip(active.activeTrip);
@@ -172,10 +161,28 @@ export default function DriverDispatchScreen() {
       }
     } catch {
       // ignore offline
+    }
+  }, [api, socket]);
+
+  const loadDriverState = useCallback(async () => {
+    try {
+      const [meResult] = await Promise.all([
+        api.getDriverProfile().catch((err: unknown) => err),
+        syncActiveTripOnly()
+      ]);
+      if (meResult instanceof RyvvApiError && meResult.code === "DRIVER_PROFILE_NOT_FOUND") {
+        setNeedsOnboarding(true);
+        setProfile(null);
+      } else if (!(meResult instanceof Error)) {
+        const me = meResult as DriverMeResponse;
+        setProfile(me);
+        setNeedsOnboarding(false);
+        setIsOnline(me.driver.isOnline);
+      }
     } finally {
       setLoadingInitial(false);
     }
-  }, [api, socket]);
+  }, [api, syncActiveTripOnly]);
 
   useEffect(() => {
     void loadDriverState();
@@ -321,7 +328,7 @@ export default function DriverDispatchScreen() {
         }
         setIncomingRequests((prev) => prev.filter((r) => r.tripId !== payload.tripId));
         socket.joinTripRoom(payload.tripId);
-        void loadDriverState();
+        void syncActiveTripOnly();
         return;
       }
 
@@ -344,7 +351,7 @@ export default function DriverDispatchScreen() {
       ) {
         socket.leaveTripRoom(payload.tripId);
         setChatOpen(false);
-        void loadDriverState();
+        void syncActiveTripOnly();
       }
     };
 
@@ -358,7 +365,7 @@ export default function DriverDispatchScreen() {
         kind: "info",
         text: `Rider declined your ${formatNgnFromKobo(payload.offeredFareKobo)} offer. You can send a lower counter-offer if still open.`
       });
-      void loadDriverState();
+      void syncActiveTripOnly();
     };
 
     const onRiderLocation = (payload: RiderLocationSharePayload) => {
@@ -408,7 +415,7 @@ export default function DriverDispatchScreen() {
       raw.off("trip:rider:location", onRiderLocation);
       raw.off("trip:call:signal", onCallSignal);
     };
-  }, [socket, socketConnected, loadDriverState]);
+  }, [socket, socketConnected, syncActiveTripOnly]);
 
   /** 1-tap native Google Maps / Apple Maps turn-by-turn navigation ($0 SDK fee) */
   const launchTurnByTurn = (lat: number, lng: number, label: string) => {

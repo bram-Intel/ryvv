@@ -359,10 +359,23 @@ export class RyvvMobileApiClient {
   public readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
   private refreshInFlight: Promise<string | null> | null = null;
+  /** O(1) Single-Flight GET Coalescer: collapses simultaneous identical GET calls into 1 RTT */
+  private readonly inFlightGets = new Map<string, Promise<unknown>>();
 
   constructor(private readonly config: RyvvApiClientConfig) {
     this.baseUrl = (config.baseUrl ?? resolveDefaultApiUrl()).replace(/\/+$/, "");
     this.fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
+  }
+
+  private isRetryablePath(method: string, path: string): boolean {
+    if (method === "GET") return true;
+    if (method === "POST") {
+      // Safe idempotent trip transitions & idempotency-keyed writes
+      return /\/v1\/trips(\/[^/]+\/(arrive|start|complete|accept|decline|cancel|offers|offers\/[^/]+\/(accept|reject)))?$/.test(
+        path
+      );
+    }
+    return false;
   }
 
   private async refreshAccessTokenSingleFlight(): Promise<string | null> {
@@ -416,7 +429,43 @@ export class RyvvMobileApiClient {
       retryOn401?: boolean;
       signal?: AbortSignal;
       timeoutMs?: number;
+      maxRetries?: number;
     } = {}
+  ): Promise<T> {
+    const method = options.method ?? "GET";
+    const coalesceKey =
+      method === "GET" && !options.signal ? `${options.auth === false ? "pub" : "auth"}:${path}` : null;
+
+    if (coalesceKey) {
+      const existing = this.inFlightGets.get(coalesceKey);
+      if (existing) {
+        return existing as Promise<T>;
+      }
+    }
+
+    const promise = this.executeRequestWithRetry<T>(path, options);
+    if (coalesceKey) {
+      this.inFlightGets.set(coalesceKey, promise);
+      void promise.finally(() => {
+        if (this.inFlightGets.get(coalesceKey) === promise) {
+          this.inFlightGets.delete(coalesceKey);
+        }
+      });
+    }
+    return promise;
+  }
+
+  private async executeRequestWithRetry<T>(
+    path: string,
+    options: {
+      method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+      body?: unknown;
+      auth?: boolean;
+      retryOn401?: boolean;
+      signal?: AbortSignal;
+      timeoutMs?: number;
+      maxRetries?: number;
+    }
   ): Promise<T> {
     const {
       method = "GET",
@@ -424,8 +473,51 @@ export class RyvvMobileApiClient {
       auth = true,
       retryOn401 = true,
       signal,
-      timeoutMs = 15_000
+      timeoutMs = 15_000,
+      maxRetries = this.isRetryablePath(method, path) ? 2 : 0
     } = options;
+
+    let attempt = 0;
+    while (true) {
+      try {
+        return await this.executeSingleRequest<T>(path, {
+          method,
+          body,
+          auth,
+          retryOn401,
+          signal,
+          timeoutMs
+        });
+      } catch (err) {
+        const isTransient =
+          err instanceof RyvvApiError &&
+          (err.code === "NETWORK_ERROR" ||
+            err.status === 502 ||
+            err.status === 503 ||
+            err.status === 504);
+
+        if (!isTransient || attempt >= maxRetries || signal?.aborted) {
+          throw err;
+        }
+        attempt += 1;
+        const backoffMs = attempt === 1 ? 350 : 900;
+        await new Promise((resolve) => setTimeout(resolve, backoffMs));
+      }
+    }
+  }
+
+  private async executeSingleRequest<T>(
+    path: string,
+    options: {
+      method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
+      body?: unknown;
+      auth: boolean;
+      retryOn401: boolean;
+      signal?: AbortSignal;
+      timeoutMs: number;
+    }
+  ): Promise<T> {
+    const { method, body, auth, retryOn401, signal, timeoutMs } = options;
     const headers: Record<string, string> = {};
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
@@ -463,7 +555,7 @@ export class RyvvMobileApiClient {
         0,
         "NETWORK_ERROR",
         err instanceof Error && err.name === "AbortError"
-          ? "Request timed out. Check your connection and try again."
+          ? "Connection timed out. Please try again."
           : "Network unavailable. Check your connection and try again."
       );
     } finally {
@@ -474,7 +566,14 @@ export class RyvvMobileApiClient {
     if (res.status === 401 && auth && retryOn401 && session?.refreshToken) {
       const freshToken = await this.refreshAccessTokenSingleFlight();
       if (freshToken) {
-        return this.request<T>(path, { method, body, auth, retryOn401: false, signal, timeoutMs });
+        return this.executeSingleRequest<T>(path, {
+          method,
+          body,
+          auth,
+          retryOn401: false,
+          signal,
+          timeoutMs
+        });
       }
     }
 
@@ -482,10 +581,14 @@ export class RyvvMobileApiClient {
     if (!res.ok) {
       const errObj = (raw as { error?: { code?: string; message?: string; details?: unknown } })
         .error;
+      const fallbackMsg =
+        res.status === 502 || res.status === 503 || res.status === 504
+          ? "Temporary server connection hiccup. Please try again."
+          : `Request failed (${res.status})`;
       throw new RyvvApiError(
         res.status,
         errObj?.code ?? `HTTP_${res.status}`,
-        errObj?.message ?? `Request failed (${res.status})`,
+        errObj?.message ?? fallbackMsg,
         errObj?.details
       );
     }

@@ -87,12 +87,20 @@ export default function RiderActivityScreen() {
     }, [loadHistory])
   );
 
-  // Real-time invalidation whenever a trip completes or cancels
+  // Real-time invalidation ONLY on terminal trip states (prevents redundant fetches during active rides)
   useEffect(() => {
     const raw = socket.raw;
     if (!raw) return;
-    const onTripState = () => {
-      void loadHistory(false);
+    const onTripState = (payload: { status?: string }) => {
+      if (
+        payload?.status === "COMPLETED" ||
+        payload?.status === "CANCELLED_BY_RIDER" ||
+        payload?.status === "CANCELLED_BY_DRIVER" ||
+        payload?.status === "EXPIRED" ||
+        payload?.status === "NO_DRIVER_FOUND"
+      ) {
+        void loadHistory(false);
+      }
     };
     raw.on("trip:state:updated", onTripState);
     return () => {

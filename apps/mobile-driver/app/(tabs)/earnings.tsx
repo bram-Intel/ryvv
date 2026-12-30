@@ -101,12 +101,20 @@ export default function DriverEarningsScreen() {
     }, [loadAll])
   );
 
-  // Real-time invalidation whenever a trip completes or cancels
+  // Real-time invalidation ONLY on terminal trip states (eliminates background fetch storms during active rides)
   useEffect(() => {
     const raw = socket.raw;
     if (!raw) return;
-    const onTripState = () => {
-      void loadAll(false);
+    const onTripState = (payload: { status?: string }) => {
+      if (
+        payload?.status === "COMPLETED" ||
+        payload?.status === "CANCELLED_BY_RIDER" ||
+        payload?.status === "CANCELLED_BY_DRIVER" ||
+        payload?.status === "EXPIRED" ||
+        payload?.status === "NO_DRIVER_FOUND"
+      ) {
+        void loadAll(false);
+      }
     };
     raw.on("trip:state:updated", onTripState);
     return () => {

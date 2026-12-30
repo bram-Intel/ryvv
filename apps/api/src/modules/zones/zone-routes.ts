@@ -50,6 +50,52 @@ export interface ZoneRoutesDeps {
   guards: ReturnType<typeof createAuthGuards>;
 }
 
+interface ResolvedZoneCacheEntry {
+  zone: {
+    id: string;
+    slug: string;
+    name: string;
+    stateCode: string;
+    currency: string;
+    pricingMode: string;
+    stateLevyKobo: number;
+    digitalBookingFeeKobo: number;
+    requiredKycDocs: string[];
+  } | null;
+  categories: Array<typeof vehicleCategories.$inferSelect>;
+  expiresAtMs: number;
+}
+
+const ZONE_CELL_LRU_MAX = 1_000;
+const ZONE_CELL_TTL_MS = 300_000; // 5 minutes
+const zoneCellCache = new Map<string, ResolvedZoneCacheEntry>();
+
+function clearZoneCellCache(): void {
+  zoneCellCache.clear();
+}
+
+function getZoneCellCache(key: string): ResolvedZoneCacheEntry | null {
+  const hit = zoneCellCache.get(key);
+  if (!hit) return null;
+  if (Date.now() >= hit.expiresAtMs) {
+    zoneCellCache.delete(key);
+    return null;
+  }
+  zoneCellCache.delete(key);
+  zoneCellCache.set(key, hit);
+  return hit;
+}
+
+function setZoneCellCache(key: string, entry: Omit<ResolvedZoneCacheEntry, "expiresAtMs">): void {
+  if (zoneCellCache.has(key)) {
+    zoneCellCache.delete(key);
+  } else if (zoneCellCache.size >= ZONE_CELL_LRU_MAX) {
+    const oldest = zoneCellCache.keys().next().value;
+    if (oldest !== undefined) zoneCellCache.delete(oldest);
+  }
+  zoneCellCache.set(key, { ...entry, expiresAtMs: Date.now() + ZONE_CELL_TTL_MS });
+}
+
 export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): void {
   const { db, guards } = deps;
 
@@ -97,6 +143,27 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
     }
 
     const { lat, lng } = parsed.data;
+    const cellKey = `${lat.toFixed(3)},${lng.toFixed(3)}`;
+    if (process.env.NODE_ENV !== "test") {
+      const cached = getZoneCellCache(cellKey);
+      if (cached) {
+        if (!cached.zone) {
+          return reply.code(404).send({
+            supported: false,
+            error: {
+              code: "OUTSIDE_SERVICE_AREA",
+              message: "RYVV does not operate in this area yet."
+            }
+          });
+        }
+        return reply.code(200).send({
+          supported: true,
+          zone: cached.zone,
+          categories: cached.categories
+        });
+      }
+    }
+
     const [zone] = await db
       .select({
         id: serviceZones.id,
@@ -119,6 +186,9 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
       .limit(1);
 
     if (!zone) {
+      if (process.env.NODE_ENV !== "test") {
+        setZoneCellCache(cellKey, { zone: null, categories: [] });
+      }
       return reply.code(404).send({
         supported: false,
         error: {
@@ -132,6 +202,10 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
       .select()
       .from(vehicleCategories)
       .where(and(eq(vehicleCategories.zoneId, zone.id), eq(vehicleCategories.isActive, true)));
+
+    if (process.env.NODE_ENV !== "test") {
+      setZoneCellCache(cellKey, { zone, categories });
+    }
 
     return reply.code(200).send({
       supported: true,
@@ -243,6 +317,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         userAgent: request.headers["user-agent"] ?? null
       });
 
+      clearZoneCellCache();
       return reply.code(200).send({ zone: updated });
     }
   );
@@ -309,6 +384,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         userAgent: request.headers["user-agent"] ?? null
       });
 
+      clearZoneCellCache();
       return reply.code(200).send({ zone: updated });
     }
   );
@@ -437,6 +513,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         userAgent: request.headers["user-agent"] ?? null
       });
 
+      clearZoneCellCache();
       return reply.code(200).send({
         category: updated,
         note: "Applies to new rides only; previously completed trips remain unchanged."
@@ -509,6 +586,7 @@ export function registerZoneRoutes(app: FastifyInstance, deps: ZoneRoutesDeps): 
         userAgent: request.headers["user-agent"] ?? null
       });
 
+      clearZoneCellCache();
       return reply.code(200).send({ category: updated });
     }
   );

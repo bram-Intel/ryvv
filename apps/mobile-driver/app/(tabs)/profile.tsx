@@ -49,34 +49,24 @@ const APPEARANCE_OPTIONS: { id: ThemePreference; label: string }[] = [
   { id: "dark", label: "Midnight" }
 ];
 
-function base64ToUint8Array(base64: string): Uint8Array {
-  const clean = base64.replace(/[^A-Za-z0-9+/=]/g, "");
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  const bytes: number[] = [];
-  for (let i = 0; i < clean.length; i += 4) {
-    const e1 = chars.indexOf(clean[i] ?? "A");
-    const e2 = chars.indexOf(clean[i + 1] ?? "A");
-    const e3 = clean[i + 2] === "=" ? 64 : chars.indexOf(clean[i + 2] ?? "A");
-    const e4 = clean[i + 3] === "=" ? 64 : chars.indexOf(clean[i + 3] ?? "A");
-    bytes.push((e1 << 2) | (e2 >> 4));
-    if (e3 !== 64) bytes.push(((e2 & 15) << 4) | (e3 >> 2));
-    if (e4 !== 64) bytes.push(((e3 & 3) << 6) | e4);
+/**
+ * Streams a local camera/gallery URI directly as a native binary Blob to Cloudflare R2.
+ * Zero Base64 bridge serialization & zero O(N*64) JS-thread decoding freeze.
+ */
+async function uploadUriDirectToR2(uploadUrl: string, fileUri: string, contentType: string): Promise<void> {
+  const localRes = await fetch(fileUri);
+  if (!localRes.ok) {
+    throw new Error("Could not read selected image from device.");
   }
-  return new Uint8Array(bytes);
-}
-
-function uploadBinaryToUrl(url: string, contentType: string, data: Uint8Array): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("PUT", url, true);
-    xhr.setRequestHeader("Content-Type", contentType);
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve();
-      else reject(new Error(`Photo upload failed (HTTP ${xhr.status}).`));
-    };
-    xhr.onerror = () => reject(new Error("Network error while uploading profile photo."));
-    xhr.send(data.buffer);
+  const blob = await localRes.blob();
+  const putRes = await fetch(uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: blob
   });
+  if (!putRes.ok) {
+    throw new Error(`Photo upload failed (HTTP ${putRes.status}).`);
+  }
 }
 
 export default function DriverProfileScreen() {
@@ -113,26 +103,16 @@ export default function DriverProfileScreen() {
         mediaTypes: ["images"],
         allowsEditing: true,
         aspect: [1, 1],
-        quality: 0.78,
-        base64: true
+        quality: 0.55
       });
       if (picked.canceled || !picked.assets[0]) return;
       const asset = picked.assets[0];
+      const contentType = asset.mimeType ?? "image/jpeg";
       setUploadingPhoto(true);
 
-      const presign = await api.presignAvatarUpload("image/jpeg");
+      const presign = await api.presignAvatarUpload(contentType);
       if (!presign.uploadUrl.includes("r2-dev.ryvv.local")) {
-        if (asset.base64) {
-          await uploadBinaryToUrl(presign.uploadUrl, "image/jpeg", base64ToUint8Array(asset.base64));
-        } else {
-          const blob = await fetch(asset.uri).then((r) => r.blob());
-          const putRes = await fetch(presign.uploadUrl, {
-            method: "PUT",
-            headers: { "Content-Type": "image/jpeg" },
-            body: blob
-          });
-          if (!putRes.ok) throw new Error(`Photo upload failed (HTTP ${putRes.status}).`);
-        }
+        await uploadUriDirectToR2(presign.uploadUrl, asset.uri, contentType);
       }
 
       const updated = await api.updateProfile({ avatarStorageKey: presign.storageKey });

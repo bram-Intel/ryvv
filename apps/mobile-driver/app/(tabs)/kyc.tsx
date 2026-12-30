@@ -112,51 +112,13 @@ export default function DriverKycScreen() {
     }
   };
 
-  const decodeBase64ToBytes = (b64: string): Uint8Array => {
-    const clean = b64.replace(/[^A-Za-z0-9+/=]/g, "");
-    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    const lookup = new Uint8Array(256);
-    for (let i = 0; i < alphabet.length; i++) lookup[alphabet.charCodeAt(i)] = i;
-    const padding = clean.endsWith("==") ? 2 : clean.endsWith("=") ? 1 : 0;
-    const out = new Uint8Array((clean.length * 3) / 4 - padding);
-    let ptr = 0;
-    for (let i = 0; i < clean.length; i += 4) {
-      const a = lookup[clean.charCodeAt(i)] ?? 0;
-      const b = lookup[clean.charCodeAt(i + 1)] ?? 0;
-      const c = lookup[clean.charCodeAt(i + 2)] ?? 0;
-      const d = lookup[clean.charCodeAt(i + 3)] ?? 0;
-      const triplet = (a << 18) | (b << 12) | (c << 6) | d;
-      if (ptr < out.length) out[ptr++] = (triplet >> 16) & 0xff;
-      if (ptr < out.length) out[ptr++] = (triplet >> 8) & 0xff;
-      if (ptr < out.length) out[ptr++] = triplet & 0xff;
-    }
-    return out;
-  };
-
-  const uploadBinaryToR2 = (uploadUrl: string, contentType: string, bytes: Uint8Array) =>
-    new Promise<void>((resolve, reject) => {
-      const xhr = new XMLHttpRequest();
-      xhr.open("PUT", uploadUrl, true);
-      xhr.setRequestHeader("Content-Type", contentType);
-      xhr.onload = () => {
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve();
-        } else {
-          reject(new Error(`Storage upload rejected (HTTP ${xhr.status}).`));
-        }
-      };
-      xhr.onerror = () => reject(new Error("Network error while uploading document image."));
-      xhr.send(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    });
-
   const handleUploadDoc = async (docType: string) => {
     setBusyDoc(docType);
     setNotice(null);
     try {
       const picked = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ["images"],
-        quality: 0.72,
-        base64: true
+        quality: 0.62
       });
 
       if (picked.canceled) return;
@@ -164,27 +126,31 @@ export default function DriverKycScreen() {
       if (!asset) return;
       const contentType = asset.mimeType ?? "image/jpeg";
 
-      let bytes: Uint8Array;
-      if (asset.base64 && asset.base64.length > 0) {
-        bytes = decodeBase64ToBytes(asset.base64);
-      } else {
-        const fileRes = await fetch(asset.uri);
-        if (!fileRes.ok) {
-          throw new Error("Could not read selected image file from device.");
-        }
-        bytes = new Uint8Array(await fileRes.arrayBuffer());
+      // Stream native binary Blob directly (zero Base64 JS-thread overhead)
+      const fileRes = await fetch(asset.uri);
+      if (!fileRes.ok) {
+        throw new Error("Could not read selected image file from device.");
       }
+      const blob = await fileRes.blob();
+      const fileSizeBytes = blob.size || asset.fileSize || 256_000;
 
-      if (bytes.byteLength < 100) {
+      if (fileSizeBytes < 100) {
         throw new Error("Selected image appears empty. Please pick a valid photo.");
       }
 
       // 1. Obtain native SigV4 Cloudflare R2 presigned upload URL
-      const presigned = await api.presignDocumentUpload(docType, contentType, bytes.byteLength);
+      const presigned = await api.presignDocumentUpload(docType, contentType, fileSizeBytes);
 
-      // 2. Upload raw JPEG/PNG binary bytes directly to private Cloudflare R2 bucket
+      // 2. Upload raw JPEG/PNG binary blob directly to private Cloudflare R2 bucket
       if (!presigned.uploadUrl.includes("localhost-r2-placeholder")) {
-        await uploadBinaryToR2(presigned.uploadUrl, contentType, bytes);
+        const putRes = await fetch(presigned.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": contentType },
+          body: blob
+        });
+        if (!putRes.ok) {
+          throw new Error(`Storage upload rejected (HTTP ${putRes.status}).`);
+        }
       }
 
       // 3. Register document metadata & trigger auto-advance to UNDER_REVIEW
