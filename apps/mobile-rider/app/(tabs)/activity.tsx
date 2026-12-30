@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Image,
   Pressable,
@@ -59,6 +59,7 @@ export default function RiderActivityScreen() {
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
 
   const loadHistory = useCallback(
     async (isManualRefresh = false) => {
@@ -76,13 +77,13 @@ export default function RiderActivityScreen() {
     [api]
   );
 
-  useEffect(() => {
-    void loadHistory(false);
-  }, [loadHistory]);
-
   useFocusEffect(
     useCallback(() => {
-      setFocusTick((t) => t + 1);
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
       void loadHistory(false);
     }, [loadHistory])
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
@@ -68,6 +68,7 @@ export default function DriverEarningsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [settling, setSettling] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
   const [msg, setMsg] = useState<string | null>(null);
 
   const loadAll = useCallback(
@@ -90,13 +91,13 @@ export default function DriverEarningsScreen() {
     [api]
   );
 
-  useEffect(() => {
-    void loadAll(false);
-  }, [loadAll]);
-
   useFocusEffect(
     useCallback(() => {
-      setFocusTick((t) => t + 1);
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
       void loadAll(false);
     }, [loadAll])
   );

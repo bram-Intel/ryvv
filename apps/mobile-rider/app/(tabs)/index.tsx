@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
   Image,
   Modal,
@@ -74,6 +74,7 @@ export default function RiderHomeHubScreen() {
   const [activeTrip, setActiveTrip] = useState<TripRecord | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
 
   const landmarks = useMemo(() => getCityLandmarks(citySlug), [citySlug]);
 
@@ -81,7 +82,14 @@ export default function RiderHomeHubScreen() {
     if (showSpinner) setRefreshing(true);
     try {
       const res = await api.getActiveTrip();
-      setActiveTrip(res.activeTrip);
+      setActiveTrip((prev) => {
+        const next = res.activeTrip;
+        if (!prev && !next) return prev;
+        if (prev && next && prev.id === next.id && prev.status === next.status) {
+          return prev;
+        }
+        return next;
+      });
     } catch {
       // ignore offline
     } finally {
@@ -89,13 +97,14 @@ export default function RiderHomeHubScreen() {
     }
   }, [api]);
 
-  useEffect(() => {
-    void checkActiveTrip();
-  }, [checkActiveTrip]);
-
   useFocusEffect(
     useCallback(() => {
-      setFocusTick((t) => t + 1);
+      // Avoid double-replaying entrance animations on initial mount (0 -> 1 flicker)
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
       void checkActiveTrip();
     }, [checkActiveTrip])
   );

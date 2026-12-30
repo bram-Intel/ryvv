@@ -47,21 +47,34 @@ export function RyvvPullToRefreshScrollView({
   const breathAnim = useRef(new Animated.Value(0)).current;
   const thresholdHitRef = useRef(false);
   const isRefreshingRef = useRef(refreshing);
+  const hasMountedRef = useRef(false);
+  const localHoldRef = useRef(false);
+  const lastRoundedPxRef = useRef(0);
   const onRefreshRef = useRef(onRefresh);
   onRefreshRef.current = onRefresh;
   isRefreshingRef.current = refreshing;
 
-  // Sync numeric pullPx for the dynamic elastic SVG curve path
+  // Sync integer-quantized pullPx for the dynamic elastic SVG curve path (avoids sub-pixel re-render churn)
   useEffect(() => {
     const id = pullAnim.addListener(({ value }) => {
-      setPullPx(Math.max(0, value));
+      const rounded = value < 0.75 ? 0 : Math.round(value);
+      if (rounded !== lastRoundedPxRef.current) {
+        lastRoundedPxRef.current = rounded;
+        setPullPx(rounded);
+      }
     });
     return () => pullAnim.removeListener(id);
   }, [pullAnim]);
 
-  // Settle or release when `refreshing` prop toggles
+  // Single-owner spring orchestration: never collides on fast 10ms LAN refreshes or initial mount
   useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      if (!refreshing) return;
+    }
+
     if (refreshing) {
+      pullAnim.stopAnimation();
       Animated.spring(pullAnim, {
         toValue: REST_REFRESH_HEIGHT,
         tension: 120,
@@ -87,8 +100,9 @@ export function RyvvPullToRefreshScrollView({
       );
       loop.start();
       return () => loop.stop();
-    } else {
+    } else if (!localHoldRef.current) {
       breathAnim.setValue(0);
+      pullAnim.stopAnimation();
       Animated.spring(pullAnim, {
         toValue: 0,
         tension: 140,
@@ -137,14 +151,38 @@ export function RyvvPullToRefreshScrollView({
       },
       onPanResponderRelease: () => {
         if (thresholdHitRef.current) {
+          localHoldRef.current = true;
+          pullAnim.stopAnimation();
           Animated.spring(pullAnim, {
             toValue: REST_REFRESH_HEIGHT,
             tension: 120,
-            friction: 14,
+            friction: 15,
             useNativeDriver: false
           }).start();
-          void onRefreshRef.current();
+
+          // Guarantee a calm >=420ms dwell so fast 10ms LAN responses never snap-glitch the top header
+          const startedAt = Date.now();
+          void Promise.resolve(onRefreshRef.current()).finally(() => {
+            const elapsed = Date.now() - startedAt;
+            const remain = Math.max(0, 420 - elapsed);
+            setTimeout(() => {
+              localHoldRef.current = false;
+              if (!isRefreshingRef.current) {
+                breathAnim.setValue(0);
+                pullAnim.stopAnimation();
+                Animated.spring(pullAnim, {
+                  toValue: 0,
+                  tension: 140,
+                  friction: 16,
+                  useNativeDriver: false
+                }).start();
+                thresholdHitRef.current = false;
+                setThresholdHit(false);
+              }
+            }, remain);
+          });
         } else {
+          pullAnim.stopAnimation();
           Animated.spring(pullAnim, {
             toValue: 0,
             tension: 150,
