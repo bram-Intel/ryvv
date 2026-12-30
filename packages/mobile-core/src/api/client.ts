@@ -446,11 +446,13 @@ export class RyvvMobileApiClient {
     const promise = this.executeRequestWithRetry<T>(path, options);
     if (coalesceKey) {
       this.inFlightGets.set(coalesceKey, promise);
-      void promise.finally(() => {
+      const cleanup = () => {
         if (this.inFlightGets.get(coalesceKey) === promise) {
           this.inFlightGets.delete(coalesceKey);
         }
-      });
+      };
+      // Attach BOTH fulfillment and rejection handlers so cleanup never spawns an unhandledrejection
+      promise.then(cleanup, cleanup);
     }
     return promise;
   }
@@ -839,6 +841,16 @@ export class RyvvMobileApiClient {
       method: "POST",
       body: label ? { kind, label } : { kind }
     });
+  }
+
+  getTripCallToken(tripId: string) {
+    return this.request<{
+      provider: "agora" | "webrtc";
+      channelName: string;
+      expiresInSeconds: number;
+      agora?: { appId: string; token: string; uid: number };
+      webrtc?: { iceServers: Array<{ urls: string[] }> };
+    }>(`/v1/trips/${tripId}/call-token`, { method: "POST" });
   }
 
   hideTripFromHistory(tripId: string) {

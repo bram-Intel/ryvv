@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Constants from "expo-constants";
 import * as ImagePicker from "expo-image-picker";
 import {
@@ -80,15 +80,30 @@ export default function DriverProfileScreen() {
   const [adaptiveGps, setAdaptiveGps] = useState(true);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [busy, setBusy] = useState(false);
+  const lastMeSyncRef = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
       setFocusTick((t) => t + 1);
+      // Stale-while-revalidate (60s): prevents unnecessary /me refetches & image flicker on tab switches
+      if (Date.now() - lastMeSyncRef.current < 60_000 && session?.user.avatarUrl) {
+        return;
+      }
+      lastMeSyncRef.current = Date.now();
       void api
         .getMe()
-        .then((me) => updateUser({ fullName: me.fullName, avatarUrl: me.avatarUrl ?? null }))
+        .then((me) => {
+          const nextName = me.fullName ?? null;
+          const nextAvatar = me.avatarUrl ?? null;
+          if (
+            nextName !== (session?.user.fullName ?? null) ||
+            nextAvatar !== (session?.user.avatarUrl ?? null)
+          ) {
+            void updateUser({ fullName: nextName, avatarUrl: nextAvatar });
+          }
+        })
         .catch(() => undefined);
-    }, [api, updateUser])
+    }, [api, session?.user.avatarUrl, session?.user.fullName, updateUser])
   );
 
   const handleUploadAvatar = async () => {

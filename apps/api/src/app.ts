@@ -123,6 +123,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
     registerTripRoutes(app, {
       tripService,
+      env,
       guards
     });
 

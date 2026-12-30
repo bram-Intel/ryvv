@@ -184,6 +184,7 @@ export default function RiderMapBookingScreen() {
   const [voiceCallState, setVoiceCallState] = useState<{
     callId: string;
     phase: ActiveCallPhase;
+    isCaller: boolean;
     name: string;
     avatarUrl?: string | null;
   } | null>(null);
@@ -374,6 +375,7 @@ export default function RiderMapBookingScreen() {
         setVoiceCallState({
           callId: payload.callId,
           phase: "INCOMING_RINGING",
+          isCaller: false,
           name: payload.fromName ?? assignedDriverRef.current?.fullName ?? "RYVV Driver",
           avatarUrl: validPayloadAvatar ?? assignedDriverRef.current?.avatarUrl ?? null
         });
@@ -457,6 +459,7 @@ export default function RiderMapBookingScreen() {
     setVoiceCallState({
       callId,
       phase: "OUTGOING_RINGING",
+      isCaller: true,
       name: assignedDriver.fullName,
       avatarUrl: assignedDriver.avatarUrl ?? null
     });
@@ -1862,9 +1865,13 @@ export default function RiderMapBookingScreen() {
       <RyvvVoiceCallModal
         visible={Boolean(voiceCallState)}
         phase={voiceCallState?.phase ?? "OUTGOING_RINGING"}
+        tripId={activeTrip?.id ?? null}
+        callId={voiceCallState?.callId ?? null}
+        isCaller={voiceCallState?.isCaller ?? false}
         counterpartyName={voiceCallState?.name ?? assignedDriver?.fullName ?? "RYVV Driver"}
         counterpartySubtitle="Your driver"
         counterpartyAvatarUrl={voiceCallState?.avatarUrl ?? assignedDriver?.avatarUrl ?? null}
+        fallbackPhoneE164={assignedDriver?.phoneE164}
         onAccept={handleAcceptVoiceCall}
         onEnd={handleEndVoiceCall}
       />

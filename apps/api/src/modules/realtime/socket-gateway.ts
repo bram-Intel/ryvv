@@ -372,14 +372,11 @@ export function createRealtimeGateway(params: {
         .where(eq(users.id, authUser.sub))
         .limit(1);
 
-      const rawAvatar = sender?.avatarUrl?.trim() || null;
-      const resolvedAvatarUrl = !rawAvatar
-        ? null
-        : /^https?:\/\//i.test(rawAvatar)
-          ? rawAvatar
-          : params.storageService
-            ? params.storageService.createKycPresignedRead(rawAvatar, 3600).viewUrl
-            : null;
+      const resolvedAvatarUrl = params.storageService
+        ? params.storageService.resolveAvatarUrl(sender?.avatarUrl)
+        : sender?.avatarUrl && /^https?:\/\//i.test(sender.avatarUrl)
+          ? sender.avatarUrl
+          : null;
 
       const targetUserId = isRider ? driverUserId : trip.riderId;
       io.to(`user:${targetUserId}`).emit("trip:call:signal", {
@@ -390,6 +387,8 @@ export function createRealtimeGateway(params: {
         fromRole: isRider ? "RIDER" : "DRIVER",
         fromName: sender?.fullName ?? (isRider ? "RYVV Rider" : "RYVV Driver"),
         fromAvatarUrl: resolvedAvatarUrl,
+        ...(payload.sdp ? { sdp: payload.sdp } : {}),
+        ...(payload.candidate ? { candidate: payload.candidate } : {}),
         timestampMs: Date.now()
       });
     });

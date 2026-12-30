@@ -4,6 +4,7 @@ import {
   Image,
   Linking,
   Modal,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -20,6 +21,8 @@ import {
   VolumeX,
   X
 } from "lucide-react-native";
+import type { TripCallSignalPayload } from "@ryvv/shared";
+import { useRyvvAuth } from "../auth/AuthProvider";
 import { useRyvvTheme } from "../theme/ThemeProvider";
 import { RyvvButton } from "./RyvvButton";
 import { RyvvPressableScale } from "./RyvvMotion";
@@ -111,33 +114,76 @@ export function RyvvContactOptionsModal({
 
 export type ActiveCallPhase = "OUTGOING_RINGING" | "INCOMING_RINGING" | "CONNECTED";
 
+interface MinimalPeerConnection {
+  addTrack: (track: unknown, stream: unknown) => void;
+  createOffer: () => Promise<{ sdp?: string; type: string }>;
+  createAnswer: () => Promise<{ sdp?: string; type: string }>;
+  setLocalDescription: (desc: unknown) => Promise<void>;
+  setRemoteDescription: (desc: unknown) => Promise<void>;
+  addIceCandidate: (cand: unknown) => Promise<void>;
+  close: () => void;
+  onicecandidate: ((ev: { candidate?: { candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null } | null }) => void) | null;
+  ontrack: ((ev: { streams?: unknown[] }) => void) | null;
+}
+
+interface MinimalMediaStream {
+  getAudioTracks: () => Array<{ enabled: boolean; stop: () => void }>;
+  getTracks: () => Array<{ stop: () => void }>;
+}
+
+function isWebRtcRuntimeAvailable(): boolean {
+  const g = globalThis as unknown as {
+    RTCPeerConnection?: unknown;
+    navigator?: { mediaDevices?: { getUserMedia?: unknown } };
+  };
+  return typeof g.RTCPeerConnection === "function" && typeof g.navigator?.mediaDevices?.getUserMedia === "function";
+}
+
 /**
  * Full-Screen RYVV Private Voice Call Overlay.
- * Syncs live ringing / answered / ended state via Socket.IO between Rider and Driver apps.
+ * - On Web & EAS Native Builds with WebRTC: streams real two-way live microphone audio via
+ *   RTCPeerConnection over Socket.IO signaling (SDP_OFFER / SDP_ANSWER / ICE_CANDIDATE) and
+ *   fetches trip-scoped VoIP config from POST /v1/trips/:tripId/call-token (Agora/WebRTC ready).
+ * - In Expo Go (where native WebRTC C++ libraries aren't bundled): clearly surfaces a 1-tap
+ *   "Switch to Regular Phone Call" fallback so testers never experience silent confusion.
  */
 export function RyvvVoiceCallModal({
   visible,
   phase,
+  tripId,
+  callId,
+  isCaller,
   counterpartyName,
   counterpartySubtitle,
   counterpartyAvatarUrl,
+  fallbackPhoneE164,
   onAccept,
   onEnd
 }: {
   visible: boolean;
   phase: ActiveCallPhase;
+  tripId?: string | null;
+  callId?: string | null;
+  isCaller?: boolean;
   counterpartyName: string;
   counterpartySubtitle: string;
   counterpartyAvatarUrl?: string | null;
+  fallbackPhoneE164?: string | null;
   onAccept?: () => void;
   onEnd: () => void;
 }) {
   const { theme } = useRyvvTheme();
-  const [speaker, setSpeaker] = useState(false);
+  const { api, socket } = useRyvvAuth();
+  const [speaker, setSpeaker] = useState(true);
   const [muted, setMuted] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [audioStatus, setAudioStatus] = useState<"IDLE" | "LIVE" | "MIC_DENIED" | "EXPO_GO">("IDLE");
+
   const pulse = useRef(new Animated.Value(0)).current;
+  const pcRef = useRef<MinimalPeerConnection | null>(null);
+  const localStreamRef = useRef<MinimalMediaStream | null>(null);
+  const remoteAudioElRef = useRef<{ srcObject?: unknown; volume?: number; play?: () => Promise<void>; pause?: () => void } | null>(null);
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -147,7 +193,8 @@ export function RyvvVoiceCallModal({
     if (!visible) {
       setElapsedSec(0);
       setMuted(false);
-      setSpeaker(false);
+      setSpeaker(true);
+      setAudioStatus("IDLE");
       return;
     }
     const loop = Animated.loop(
@@ -168,6 +215,191 @@ export function RyvvVoiceCallModal({
     const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(id);
   }, [phase, visible]);
+
+  // Apply live Mute toggle directly to captured microphone track
+  useEffect(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    for (const track of stream.getAudioTracks()) {
+      track.enabled = !muted;
+    }
+  }, [muted]);
+
+  // Apply Audio volume toggle on remote audio playback element
+  useEffect(() => {
+    if (remoteAudioElRef.current) {
+      remoteAudioElRef.current.volume = speaker ? 1.0 : 0.65;
+    }
+  }, [speaker]);
+
+  // Live Two-Way WebRTC Audio Session (starts when call reaches CONNECTED)
+  useEffect(() => {
+    if (!visible || phase !== "CONNECTED" || !tripId || !callId) {
+      return;
+    }
+
+    if (!isWebRtcRuntimeAvailable()) {
+      setAudioStatus("EXPO_GO");
+      return;
+    }
+
+    let disposed = false;
+    const rawSocket = socket.raw;
+
+    const cleanupMedia = () => {
+      try {
+        pcRef.current?.close();
+      } catch {
+        // ignore
+      }
+      pcRef.current = null;
+      try {
+        localStreamRef.current?.getTracks().forEach((t) => t.stop());
+      } catch {
+        // ignore
+      }
+      localStreamRef.current = null;
+      try {
+        remoteAudioElRef.current?.pause?.();
+      } catch {
+        // ignore
+      }
+      remoteAudioElRef.current = null;
+    };
+
+    const g = globalThis as unknown as {
+      RTCPeerConnection: new (cfg: { iceServers: Array<{ urls: string[] }> }) => MinimalPeerConnection;
+      navigator: { mediaDevices: { getUserMedia: (c: { audio: boolean; video: boolean }) => Promise<MinimalMediaStream> } };
+      Audio?: new () => { autoplay: boolean; srcObject?: unknown; volume?: number; play?: () => Promise<void>; pause?: () => void };
+    };
+
+    const pendingCandidates: Array<{ candidate: string; sdpMid?: string | null; sdpMLineIndex?: number | null }> = [];
+    let remoteDescSet = false;
+
+    const onSignal = async (payload: TripCallSignalPayload) => {
+      if (disposed || payload.tripId !== tripId || payload.callId !== callId) return;
+      const pc = pcRef.current;
+      if (!pc) return;
+
+      try {
+        if (payload.signal === "SDP_OFFER" && payload.sdp) {
+          await pc.setRemoteDescription({ type: "offer", sdp: payload.sdp });
+          remoteDescSet = true;
+          for (const c of pendingCandidates.splice(0)) {
+            await pc.addIceCandidate(c).catch(() => undefined);
+          }
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          if (answer.sdp) {
+            socket.emitCallSignal({
+              tripId,
+              callId,
+              signal: "SDP_ANSWER",
+              sdp: answer.sdp,
+              timestampMs: Date.now()
+            });
+          }
+        } else if (payload.signal === "SDP_ANSWER" && payload.sdp) {
+          await pc.setRemoteDescription({ type: "answer", sdp: payload.sdp });
+          remoteDescSet = true;
+          for (const c of pendingCandidates.splice(0)) {
+            await pc.addIceCandidate(c).catch(() => undefined);
+          }
+        } else if (payload.signal === "ICE_CANDIDATE" && payload.candidate) {
+          if (remoteDescSet) {
+            await pc.addIceCandidate(payload.candidate).catch(() => undefined);
+          } else {
+            pendingCandidates.push(payload.candidate);
+          }
+        }
+      } catch {
+        // ignore transient WebRTC race
+      }
+    };
+
+    rawSocket?.on("trip:call:signal", onSignal);
+
+    void (async () => {
+      try {
+        const tokenRes = await api.getTripCallToken(tripId).catch(() => ({
+          provider: "webrtc" as const,
+          channelName: `ryvv_${tripId}`,
+          expiresInSeconds: 900,
+          webrtc: { iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }] }
+        }));
+        if (disposed) return;
+
+        const stream = await g.navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        if (disposed) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        localStreamRef.current = stream;
+
+        const iceServers = tokenRes.webrtc?.iceServers ?? [
+          { urls: ["stun:stun.l.google.com:19302"] }
+        ];
+        const pc = new g.RTCPeerConnection({ iceServers });
+        pcRef.current = pc;
+
+        for (const track of stream.getAudioTracks()) {
+          pc.addTrack(track, stream);
+        }
+
+        pc.onicecandidate = (ev) => {
+          if (!ev.candidate || disposed) return;
+          socket.emitCallSignal({
+            tripId,
+            callId,
+            signal: "ICE_CANDIDATE",
+            candidate: {
+              candidate: ev.candidate.candidate,
+              sdpMid: ev.candidate.sdpMid ?? null,
+              sdpMLineIndex: ev.candidate.sdpMLineIndex ?? null
+            },
+            timestampMs: Date.now()
+          });
+        };
+
+        pc.ontrack = (ev) => {
+          const remoteStream = ev.streams?.[0];
+          if (!remoteStream || !g.Audio) return;
+          const audioEl = new g.Audio();
+          audioEl.autoplay = true;
+          audioEl.srcObject = remoteStream;
+          audioEl.volume = 1.0;
+          remoteAudioElRef.current = audioEl;
+          void audioEl.play?.().catch(() => undefined);
+        };
+
+        setAudioStatus("LIVE");
+
+        if (isCaller) {
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          if (offer.sdp && !disposed) {
+            socket.emitCallSignal({
+              tripId,
+              callId,
+              signal: "SDP_OFFER",
+              sdp: offer.sdp,
+              timestampMs: Date.now()
+            });
+          }
+        }
+      } catch {
+        if (!disposed) {
+          setAudioStatus("MIC_DENIED");
+        }
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      rawSocket?.off("trip:call:signal", onSignal);
+      cleanupMedia();
+    };
+  }, [api, callId, isCaller, phase, socket, tripId, visible]);
 
   const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
   const ss = String(elapsedSec % 60).padStart(2, "0");
@@ -230,6 +462,37 @@ export function RyvvVoiceCallModal({
             />
             <Text style={styles.callStatusText}>{statusText}</Text>
           </View>
+
+          {phase === "CONNECTED" && audioStatus === "LIVE" ? (
+            <Text style={styles.audioLiveCaption}>Encrypted voice audio active</Text>
+          ) : null}
+
+          {phase === "CONNECTED" && audioStatus === "MIC_DENIED" ? (
+            <Text style={styles.audioWarnCaption}>
+              Allow microphone access in your browser/device settings for live voice.
+            </Text>
+          ) : null}
+
+          {phase === "CONNECTED" && audioStatus === "EXPO_GO" && Platform.OS !== "web" ? (
+            <View style={styles.expoGoAudioBox}>
+              <Text style={styles.audioWarnCaption}>
+                Live VoIP audio activates in the standalone RYVV APK build (Expo Go doesn&apos;t
+                bundle native WebRTC).
+              </Text>
+              {fallbackPhoneE164 ? (
+                <Pressable
+                  onPress={() => {
+                    onEnd();
+                    void Linking.openURL(`tel:${fallbackPhoneE164}`).catch(() => undefined);
+                  }}
+                  style={styles.switchPhoneBtn}
+                >
+                  <Phone size={14} color="#FFFFFF" />
+                  <Text style={styles.switchPhoneText}>Switch to regular phone call</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          ) : null}
         </View>
 
         {/* Bottom Controls */}
@@ -462,6 +725,43 @@ const styles = StyleSheet.create({
     color: "#F8FAFC",
     fontSize: 14.5,
     fontWeight: "700"
+  },
+  audioLiveCaption: {
+    color: "#4ADE80",
+    fontSize: 12.5,
+    fontWeight: "700",
+    marginTop: 4
+  },
+  audioWarnCaption: {
+    color: "#94A3B8",
+    fontSize: 12.5,
+    textAlign: "center",
+    lineHeight: 18,
+    maxWidth: 290,
+    marginTop: 4
+  },
+  expoGoAudioBox: {
+    alignItems: "center",
+    gap: 10,
+    marginTop: 6,
+    backgroundColor: "rgba(255,255,255,0.05)",
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12
+  },
+  switchPhoneBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "#0B4FD9",
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 9
+  },
+  switchPhoneText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800"
   },
   callControls: {
     flexDirection: "row",

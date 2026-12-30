@@ -75,7 +75,14 @@ export interface RiderLocationSharePayload {
   timestampMs: number;
 }
 
-export type TripCallSignalKind = "RINGING" | "ACCEPTED" | "DECLINED" | "ENDED";
+export type TripCallSignalKind =
+  | "RINGING"
+  | "ACCEPTED"
+  | "DECLINED"
+  | "ENDED"
+  | "SDP_OFFER"
+  | "SDP_ANSWER"
+  | "ICE_CANDIDATE";
 
 export interface TripCallSignalPayload {
   tripId: string;
@@ -85,6 +92,12 @@ export interface TripCallSignalPayload {
   fromRole?: "RIDER" | "DRIVER";
   fromName?: string;
   fromAvatarUrl?: string | null;
+  sdp?: string;
+  candidate?: {
+    candidate: string;
+    sdpMid?: string | null;
+    sdpMLineIndex?: number | null;
+  };
   timestampMs: number;
 }
 

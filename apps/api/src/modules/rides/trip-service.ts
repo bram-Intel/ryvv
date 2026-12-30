@@ -2031,6 +2031,31 @@ export class TripService {
     });
   }
 
+  /** Verifies that the authenticated user is either the Rider or assigned Driver on this trip */
+  async assertTripCallParticipant(userId: string, tripId: string): Promise<void> {
+    const [trip] = await this.db
+      .select({ id: trips.id, riderId: trips.riderId, driverId: trips.driverId })
+      .from(trips)
+      .where(eq(trips.id, tripId))
+      .limit(1);
+
+    if (!trip) {
+      throw new TripDomainError(404, "TRIP_NOT_FOUND", "Trip not found.");
+    }
+    if (userId === trip.riderId) return;
+
+    if (trip.driverId) {
+      const [drv] = await this.db
+        .select({ userId: driverProfiles.userId })
+        .from(driverProfiles)
+        .where(eq(driverProfiles.id, trip.driverId))
+        .limit(1);
+      if (drv?.userId === userId) return;
+    }
+
+    throw new TripDomainError(403, "FORBIDDEN", "Only trip participants can join this private call.");
+  }
+
   /** Persists a structured call log event (Outgoing / Incoming / Missed) inside the trip chat timeline */
   async logTripCallEvent(
     userId: string,

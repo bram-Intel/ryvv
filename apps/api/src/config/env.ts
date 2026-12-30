@@ -45,6 +45,9 @@ const envSchema = z.object({
   SENTRY_DSN: z.string().optional(),
   SENTRY_ENVIRONMENT: z.string().optional(),
   SENTRY_RELEASE: z.string().optional(),
+  /** Optional Agora RTC credentials (10,000 free voice minutes/month for private in-app calls) */
+  AGORA_APP_ID: z.string().optional(),
+  AGORA_APP_CERTIFICATE: z.string().optional(),
   CORS_ORIGIN: z.string().default("*")
 });
 

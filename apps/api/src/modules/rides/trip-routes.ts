@@ -6,6 +6,8 @@ import {
   geoPointSchema,
   submitDriverOfferSchema
 } from "@ryvv/shared";
+import type { AppEnv } from "../../config/env.js";
+import { issueTripVoiceCallToken } from "../calls/voice-token-service.js";
 import type { createAuthGuards } from "../identity/auth-guard.js";
 import { TripDomainError, type TripService } from "./trip-service.js";
 
@@ -53,9 +55,9 @@ function handleTripError(reply: FastifyReply, err: unknown) {
 
 export function registerTripRoutes(
   app: FastifyInstance,
-  deps: { tripService: TripService; guards: ReturnType<typeof createAuthGuards> }
+  deps: { tripService: TripService; env?: AppEnv; guards: ReturnType<typeof createAuthGuards> }
 ): void {
-  const { tripService, guards } = deps;
+  const { tripService, env, guards } = deps;
 
   /** POST /v1/trips/estimate — Fare estimate across all categories in pickup zone */
   app.post("/v1/trips/estimate", async (request, reply) => {
@@ -419,6 +421,29 @@ export function registerTripRoutes(
           body.data.body
         );
         return reply.code(201).send(result);
+      } catch (err) {
+        return handleTripError(reply, err);
+      }
+    }
+  );
+
+  /** POST /v1/trips/:tripId/call-token — Issues trip-scoped private VoIP credentials (Agora RTC / WebRTC) */
+  app.post(
+    "/v1/trips/:tripId/call-token",
+    { preHandler: [guards.requireAuth] },
+    async (request, reply) => {
+      const params = z.object({ tripId: z.string().uuid() }).safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: { code: "VALIDATION_ERROR", message: "Invalid tripId." } });
+      }
+      try {
+        await tripService.assertTripCallParticipant(request.authUser!.sub, params.data.tripId);
+        const tokenPayload = issueTripVoiceCallToken({
+          env: env ?? ({ AGORA_APP_ID: process.env.AGORA_APP_ID, AGORA_APP_CERTIFICATE: process.env.AGORA_APP_CERTIFICATE } as AppEnv),
+          tripId: params.data.tripId,
+          userId: request.authUser!.sub
+        });
+        return reply.code(200).send(tokenPayload);
       } catch (err) {
         return handleTripError(reply, err);
       }

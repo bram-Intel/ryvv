@@ -110,6 +110,7 @@ export default function DriverDispatchScreen() {
   const [voiceCallState, setVoiceCallState] = useState<{
     callId: string;
     phase: ActiveCallPhase;
+    isCaller: boolean;
     name: string;
     avatarUrl?: string | null;
   } | null>(null);
@@ -390,6 +391,7 @@ export default function DriverDispatchScreen() {
         setVoiceCallState({
           callId: payload.callId,
           phase: "INCOMING_RINGING",
+          isCaller: false,
           name: payload.fromName ?? riderSummaryRef.current?.fullName ?? "Passenger",
           avatarUrl: payload.fromAvatarUrl ?? riderSummaryRef.current?.avatarUrl ?? null
         });
@@ -1424,6 +1426,7 @@ export default function DriverDispatchScreen() {
           setVoiceCallState({
             callId,
             phase: "OUTGOING_RINGING",
+            isCaller: true,
             name: riderSummary?.fullName ?? "Passenger",
             avatarUrl: riderSummary?.avatarUrl ?? null
           });
@@ -1444,6 +1447,9 @@ export default function DriverDispatchScreen() {
       <RyvvVoiceCallModal
         visible={Boolean(voiceCallState)}
         phase={voiceCallState?.phase ?? "OUTGOING_RINGING"}
+        tripId={activeTrip?.id ?? null}
+        callId={voiceCallState?.callId ?? null}
+        isCaller={voiceCallState?.isCaller ?? false}
         counterpartyName={voiceCallState?.name ?? riderSummary?.fullName ?? "Passenger"}
         counterpartySubtitle="Your passenger"
         counterpartyAvatarUrl={voiceCallState?.avatarUrl ?? riderSummary?.avatarUrl ?? null}
