@@ -1,6 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Constants from "expo-constants";
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { Alert, Linking, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect, useRouter } from "expo-router";
 import {
@@ -19,6 +19,7 @@ import {
   RyvvFadeSlide,
   RyvvPinIcon,
   RyvvPressableScale,
+  RyvvPullToRefreshScrollView,
   RyvvPulseBeacon,
   RyvvShieldIcon,
   RyvvSlidingPillTrack,
@@ -39,17 +40,42 @@ const APPEARANCE_OPTIONS: { id: ThemePreference; label: string }[] = [
 
 export function UnifiedAccountView({ modalClose = false }: { modalClose?: boolean }) {
   const { theme, isDark, preference, setPreference } = useRyvvTheme();
-  const { session, signOut, deleteAccount } = useRyvvAuth();
+  const { api, session, updateUser, signOut, deleteAccount } = useRyvvAuth();
   const router = useRouter();
 
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
   const [shareLiveLoc, setShareLiveLoc] = useState(true);
   const [inAppCalls, setInAppCalls] = useState(true);
 
+  const refreshProfile = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const me = await api.getMe();
+      const nextName = me.fullName ?? null;
+      const nextAvatar = me.avatarUrl ?? null;
+      if (
+        nextName !== (session?.user.fullName ?? null) ||
+        nextAvatar !== (session?.user.avatarUrl ?? null)
+      ) {
+        await updateUser({ fullName: nextName, avatarUrl: nextAvatar });
+      }
+    } catch {
+      // ignore offline
+    } finally {
+      setRefreshing(false);
+    }
+  }, [api, session?.user.avatarUrl, session?.user.fullName, updateUser]);
+
   useFocusEffect(
     useCallback(() => {
-      setFocusTick((t) => t + 1);
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
     }, [])
   );
 
@@ -119,7 +145,11 @@ export function UnifiedAccountView({ modalClose = false }: { modalClose?: boolea
         )}
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={refreshProfile}
+        contentContainerStyle={styles.scroll}
+      >
         {/* Capsule 1: Account Identity Pill */}
         <RyvvFadeSlide triggerKey={focusTick} delay={50} distance={16}>
           <RyvvPressableScale
@@ -463,7 +493,7 @@ export function UnifiedAccountView({ modalClose = false }: { modalClose?: boolea
             </Pressable>
           </View>
         </RyvvFadeSlide>
-      </ScrollView>
+      </RyvvPullToRefreshScrollView>
     </SafeAreaView>
   );
 }

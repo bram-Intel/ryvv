@@ -150,7 +150,7 @@ export default function DriverEarningsScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <RyvvPullToRefreshScrollView
         refreshing={refreshing}
-        onRefresh={() => void loadAll(true)}
+        onRefresh={() => loadAll(true)}
         contentContainerStyle={styles.scroll}
       >
         <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>

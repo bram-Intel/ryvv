@@ -120,7 +120,7 @@ export default function RiderHomeHubScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <RyvvPullToRefreshScrollView
         refreshing={refreshing}
-        onRefresh={() => void checkActiveTrip(true)}
+        onRefresh={() => checkActiveTrip(true)}
         contentContainerStyle={styles.scroll}
       >
         {/* Active Trip Quick Return Banner */}

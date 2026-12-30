@@ -123,7 +123,7 @@ export default function RiderActivityScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <RyvvPullToRefreshScrollView
         refreshing={refreshing}
-        onRefresh={() => void loadHistory(true)}
+        onRefresh={() => loadHistory(true)}
         contentContainerStyle={styles.scroll}
       >
         <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>
@@ -165,8 +165,8 @@ export default function RiderActivityScreen() {
           })}
         </RyvvSlidingPillTrack>
 
-        {/* Sleek Shimmer Skeletons While Loading */}
-        {loadingInitial || refreshing ? (
+        {/* Sleek Shimmer Skeletons While Initial Loading */}
+        {loadingInitial ? (
           <View style={styles.list}>
             {[0, 1, 2].map((i) => (
               <View

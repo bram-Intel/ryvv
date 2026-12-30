@@ -3,6 +3,7 @@ import Constants from "expo-constants";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Platform } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
 import { useRiderPushRegistration } from "../src/notifications/usePushRegistration";
@@ -47,13 +48,15 @@ function RiderNavigator() {
 
 function RootLayout() {
   return (
-    <SafeAreaProvider>
-      <RyvvThemeProvider defaultMode="system" storageKey="ryvv_rider_theme">
-        <RyvvAuthProvider storageKey="ryvv_rider_session_v1">
-          <RiderNavigator />
-        </RyvvAuthProvider>
-      </RyvvThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <RyvvThemeProvider defaultMode="system" storageKey="ryvv_rider_theme">
+          <RyvvAuthProvider storageKey="ryvv_rider_session_v1">
+            <RiderNavigator />
+          </RyvvAuthProvider>
+        </RyvvThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

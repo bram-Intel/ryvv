@@ -3,6 +3,7 @@ import Constants from "expo-constants";
 import { Stack } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { Platform } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { RyvvAuthProvider, RyvvThemeProvider, useRyvvTheme } from "@ryvv/mobile-core";
 import { useDriverPushRegistration } from "../src/notifications/usePushRegistration";
@@ -47,14 +48,16 @@ function DriverNavigator() {
 
 function DriverRootLayout() {
   return (
-    <SafeAreaProvider>
-      {/* Midnight Runway dark mode default for low-glare night driving */}
-      <RyvvThemeProvider defaultMode="dark" storageKey="ryvv_driver_theme">
-        <RyvvAuthProvider storageKey={DRIVER_SESSION_STORAGE_KEY}>
-          <DriverNavigator />
-        </RyvvAuthProvider>
-      </RyvvThemeProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        {/* Midnight Runway dark mode default for low-glare night driving */}
+        <RyvvThemeProvider defaultMode="dark" storageKey="ryvv_driver_theme">
+          <RyvvAuthProvider storageKey={DRIVER_SESSION_STORAGE_KEY}>
+            <DriverNavigator />
+          </RyvvAuthProvider>
+        </RyvvThemeProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

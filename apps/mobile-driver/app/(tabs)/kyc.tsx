@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { useFocusEffect } from "expo-router";
@@ -37,6 +37,7 @@ export default function DriverKycScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
 
   // Lagos-first onboarding vehicle form
   const zoneSlug = "lagos" as const;
@@ -73,13 +74,13 @@ export default function DriverKycScreen() {
     [api]
   );
 
-  useEffect(() => {
-    void loadProfile(false);
-  }, [loadProfile]);
-
   useFocusEffect(
     useCallback(() => {
-      setFocusTick((t) => t + 1);
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
       void loadProfile(false);
     }, [loadProfile])
   );
@@ -226,7 +227,7 @@ export default function DriverKycScreen() {
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg.canvas }]}>
       <RyvvPullToRefreshScrollView
         refreshing={refreshing}
-        onRefresh={() => void loadProfile(true)}
+        onRefresh={() => loadProfile(true)}
         contentContainerStyle={styles.scroll}
       >
         <RyvvFadeSlide triggerKey={focusTick} delay={40} distance={14}>

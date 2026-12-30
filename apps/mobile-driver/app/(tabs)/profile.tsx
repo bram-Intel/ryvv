@@ -8,7 +8,6 @@ import {
   Linking,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View
@@ -32,6 +31,7 @@ import {
   RyvvKycDocIcon,
   RyvvNavArrowIcon,
   RyvvPressableScale,
+  RyvvPullToRefreshScrollView,
   RyvvPulseBeacon,
   RyvvShieldIcon,
   RyvvSlidingPillTrack,
@@ -75,6 +75,8 @@ export default function DriverProfileScreen() {
   const router = useRouter();
 
   const [focusTick, setFocusTick] = useState(0);
+  const hasFocusedOnceRef = useRef(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [appearanceExpanded, setAppearanceExpanded] = useState(false);
   const [requestHaptics, setRequestHaptics] = useState(true);
   const [adaptiveGps, setAdaptiveGps] = useState(true);
@@ -82,28 +84,41 @@ export default function DriverProfileScreen() {
   const [busy, setBusy] = useState(false);
   const lastMeSyncRef = useRef(0);
 
-  useFocusEffect(
-    useCallback(() => {
-      setFocusTick((t) => t + 1);
-      // Stale-while-revalidate (60s): prevents unnecessary /me refetches & image flicker on tab switches
-      if (Date.now() - lastMeSyncRef.current < 60_000 && session?.user.avatarUrl) {
+  const syncProfile = useCallback(
+    async (manual = false) => {
+      if (!manual && Date.now() - lastMeSyncRef.current < 60_000 && session?.user.avatarUrl) {
         return;
       }
+      if (manual) setRefreshing(true);
       lastMeSyncRef.current = Date.now();
-      void api
-        .getMe()
-        .then((me) => {
-          const nextName = me.fullName ?? null;
-          const nextAvatar = me.avatarUrl ?? null;
-          if (
-            nextName !== (session?.user.fullName ?? null) ||
-            nextAvatar !== (session?.user.avatarUrl ?? null)
-          ) {
-            void updateUser({ fullName: nextName, avatarUrl: nextAvatar });
-          }
-        })
-        .catch(() => undefined);
-    }, [api, session?.user.avatarUrl, session?.user.fullName, updateUser])
+      try {
+        const me = await api.getMe();
+        const nextName = me.fullName ?? null;
+        const nextAvatar = me.avatarUrl ?? null;
+        if (
+          nextName !== (session?.user.fullName ?? null) ||
+          nextAvatar !== (session?.user.avatarUrl ?? null)
+        ) {
+          await updateUser({ fullName: nextName, avatarUrl: nextAvatar });
+        }
+      } catch {
+        // ignore offline
+      } finally {
+        if (manual) setRefreshing(false);
+      }
+    },
+    [api, session?.user.avatarUrl, session?.user.fullName, updateUser]
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      if (hasFocusedOnceRef.current) {
+        setFocusTick((t) => t + 1);
+      } else {
+        hasFocusedOnceRef.current = true;
+      }
+      void syncProfile(false);
+    }, [syncProfile])
   );
 
   const handleUploadAvatar = async () => {
@@ -200,7 +215,11 @@ export default function DriverProfileScreen() {
         <Text style={[styles.headerTitle, { color: theme.text.primary }]}>Account</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+      <RyvvPullToRefreshScrollView
+        refreshing={refreshing}
+        onRefresh={() => syncProfile(true)}
+        contentContainerStyle={styles.scroll}
+      >
         {/* Capsule 1: Partner Identity Pill (Tap Avatar to Upload Driver Portrait!) */}
         <RyvvFadeSlide triggerKey={focusTick} delay={50} distance={16}>
           <Pressable
@@ -541,7 +560,7 @@ export default function DriverProfileScreen() {
         <Text style={[styles.versionNote, { color: theme.text.muted }]}>
           {RYVV_BRAND.name} Driver · {RYVV_BRAND.tagline}
         </Text>
-      </ScrollView>
+      </RyvvPullToRefreshScrollView>
     </SafeAreaView>
   );
 }
